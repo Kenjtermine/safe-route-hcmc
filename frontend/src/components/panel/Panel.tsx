@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PLACES } from '../../data/places';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import type { Place, RouteKind, RouteOption, RouteResponse } from '../../types/api';
 
 const fold = (s: string) =>
@@ -56,6 +57,61 @@ function RouteDetail({ route }: { route: RouteOption }) {
     );
 }
 
+const KINDS: RouteKind[] = ['safest', 'fastest'];
+
+function RouteCarousel({ routes, selected, onSelect }: {
+    routes: RouteResponse; selected: RouteKind; onSelect: (k: RouteKind) => void;
+}) {
+    const ref = useRef<HTMLDivElement>(null);
+    const timer = useRef(0);
+
+    const onScroll = () => {
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => {
+            const el = ref.current;
+            if (!el) return;
+            const k = KINDS[Math.round(el.scrollLeft / el.clientWidth)];
+            if (k && k !== selected) onSelect(k);
+        }, 90);
+    };
+    useEffect(() => () => window.clearTimeout(timer.current), []);
+
+    useEffect(() => {
+        const el = ref.current;
+        if (!el) return;
+        const i = KINDS.indexOf(selected);
+        if (Math.round(el.scrollLeft / el.clientWidth) !== i) {
+            el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' });
+        }
+    }, [selected]);
+
+    return (
+        <>
+            <div className="carousel" ref={ref} onScroll={onScroll}>
+                {KINDS.map((k) => {
+                    const r = routes[k];
+                    return (
+                        <div className="slide" data-kind={k} key={k}>
+                            <div className="slide__sum">
+                                <span><strong>{r.duration_min}</strong> phút</span>
+                                <span className="slide__dist">{r.distance_km} km</span>
+                                <span className="label slide__tag">{k === 'safest' ? 'Safest' : 'Fastest'}</span>
+                            </div>
+                            <RouteDetail route={r} />
+                        </div>
+                    );
+                })}
+            </div>
+            <div className="pager">
+                {KINDS.map((k) => (
+                    <button key={k} className={`pager__dot ${selected === k ? 'is-active' : ''}`}
+                        aria-label={k === 'safest' ? 'Tuyến Safest' : 'Tuyến Fastest'} onClick={() => onSelect(k)} />
+                ))}
+            </div>
+        </>
+    );
+}
+
 interface Props {
     origin: Place | null; destination: Place | null;
     onOrigin: (p: Place | null) => void; onDestination: (p: Place | null) => void; onSwap: () => void;
@@ -64,6 +120,20 @@ interface Props {
 }
 
 export default function Panel(p: Props) {
+    const isMobile = useIsMobile();
+    const bodyRef = useRef<HTMLDivElement>(null);
+    const hasSheet = !!(p.routes || p.loading || p.error);
+
+    // Báo chiều cao sheet cho CSS để thanh rủi ro nằm ngay trên nó
+    useEffect(() => {
+        const root = document.documentElement.style;
+        const el = bodyRef.current;
+        if (!isMobile || !hasSheet || !el) { root.setProperty('--sheet-h', '0px'); return; }
+        const ro = new ResizeObserver(() => root.setProperty('--sheet-h', `${el.offsetHeight}px`));
+        ro.observe(el);
+        return () => { ro.disconnect(); root.setProperty('--sheet-h', '0px'); };
+    }, [isMobile, hasSheet]);
+
     return (
         <aside className="panel">
             <header className="panel__head">
@@ -77,15 +147,17 @@ export default function Panel(p: Props) {
             </div>
 
             <h2 className="section">Phương án lưu thông</h2>
-            <div className="panel__body">
+            <div ref={bodyRef} className={`panel__body${hasSheet ? ' has-sheet' : ''}`}>
                 {p.loading && <p className="hint">Đang tìm tuyến…</p>}
                 {p.error && <p className="hint hint--error">{p.error}</p>}
                 {!p.routes && !p.loading && !p.error && <p className="hint">Chọn điểm đi và điểm đến để xem hai tuyến.</p>}
 
-                {p.routes && (
+                {p.routes && (isMobile ? (
+                    <RouteCarousel routes={p.routes} selected={p.selected} onSelect={p.onSelect} />
+                ) : (
                     <>
                         <div className="tabs" role="tablist">
-                            {(['safest', 'fastest'] as const).map((k) => (
+                            {KINDS.map((k) => (
                                 <button key={k} role="tab" aria-selected={p.selected === k}
                                     className={`tab ${p.selected === k ? 'is-active' : ''}`} data-kind={k}
                                     onClick={() => p.onSelect(k)}>
@@ -99,7 +171,7 @@ export default function Panel(p: Props) {
                         </div>
                         <RouteDetail route={p.routes[p.selected]} />
                     </>
-                )}
+                ))}
             </div>
         </aside>
     );

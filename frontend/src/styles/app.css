@@ -12,7 +12,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .label { font: 700 11px var(--font-label); color: var(--color-neutral); letter-spacing: .04em; text-transform: uppercase; }
 
-.app, .map-wrap, .map { position: relative; height: 100%; }
+.app, .map-wrap, .map { position: relative; height: 100dvh; }
 .app { overflow: hidden; }
 .map-wrap, .map { position: absolute; inset: 0; }
 
@@ -75,16 +75,47 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .map-controls button { width: 36px; height: 36px; background: #fff; border-radius: 10px; font-size: 18px; box-shadow: 0 1px 6px rgba(15, 23, 42, .15); }
 .map-controls .is-on { background: var(--tint-primary); color: var(--color-primary); }
 .legend { position: absolute; z-index: 2; right: 16px; bottom: 28px; width: 220px; padding: 10px 12px; background: #fff;
-  border-radius: 12px; box-shadow: 0 1px 6px rgba(15, 23, 42, .15); text-align: center; font-size: 12px; }
+  border-radius: 12px; box-shadow: 0 1px 6px rgba(15, 23, 42, .15); text-align: center; font-size: 12px; transition: bottom .2s ease;}
 .legend__bar { display: block; height: 8px; margin: 8px 0 4px; border-radius: 4px;
   background: linear-gradient(90deg, #fde68a, #fbbf24, #f97316, #dc2626, #7f1d1d); }
 .legend div { display: flex; justify-content: space-between; font: 400 10px var(--font-label); color: var(--color-neutral); }
 .pin { width: 20px; height: 20px; border-radius: 50%; border: 4px solid #fff; box-shadow: 0 1px 6px rgba(15, 23, 42, .4); }
 .pin--origin { background: var(--color-secondary); } .pin--destination { background: var(--danger); }
 
-@media (max-width: 700px) {
+/* @media (max-width: 700px) {
   .panel { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 55%; border-radius: 16px 16px 0 0; }
   .map-controls { top: 72px; transform: none; }
   .legend { bottom: calc(55% + 12px); }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } } */
+
+/* Mobile: kiểu Waze – ô nhập ở trên, slide phương án ở dưới */
+.carousel { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
+  overscroll-behavior-x: contain; margin: 0 -10px; }
+.slide { --accent: var(--color-primary); flex: 0 0 100%; min-width: 0; padding: 0 10px;
+  scroll-snap-align: center; scroll-snap-stop: always; }
+.slide[data-kind='safest'] { --accent: var(--color-secondary); }
+.slide__sum { display: flex; align-items: baseline; gap: 8px; }
+.slide__sum strong { font: 600 26px var(--font-headline); }
+.slide__dist { font-size: 13px; color: var(--color-neutral); }
+.slide__tag { margin-left: auto; color: var(--accent); }
+.pager { display: flex; justify-content: center; gap: 8px; margin-top: 10px; }
+.pager__dot { width: 8px; height: 8px; padding: 0; flex: none; border-radius: 50%; background: #cbd5e1; }
+.pager__dot.is-active { background: var(--color-primary); }
+
+@media (max-width: 700px) {
+  .panel { display: contents; }
+  .panel__head, .section { display: none; }
+
+  .places { position: absolute; z-index: 3; top: 12px; left: 12px; right: 12px;
+    background: #fff; box-shadow: 0 4px 16px rgba(15, 23, 42, .18); }
+
+  .panel__body { display: none; }
+  .panel__body.has-sheet { display: block; position: absolute; z-index: 2; left: 0; right: 0; bottom: 0;
+    max-height: 45%; padding: 12px 12px 14px; background: #fff; border-radius: 16px 16px 0 0;
+    box-shadow: 0 -4px 20px rgba(15, 23, 42, .16); }
+
+  .topbar { display: none; }
+  .map-controls { top: 198px; right: 12px; transform: none; }
+  .legend { right: 12px; bottom: calc(var(--sheet-h, 0px) + 12px); width: 190px; }
+}

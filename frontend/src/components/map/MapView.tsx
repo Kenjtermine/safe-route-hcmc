@@ -101,8 +101,11 @@ export default function MapView({ origin, destination, routes, selected, riskDat
             g?.coordinates.forEach((c) => bounds.extend(c));
         }
         if (routes) {
-            const left = window.innerWidth > 700 ? 420 : 60;
-            map.fitBounds(bounds, { padding: { top: 80, bottom: 80, left, right: 80 }, maxZoom: 16 });
+            const mobile = window.innerWidth <= 700;
+            const padding = mobile
+                ? { top: 160, bottom: Math.round(window.innerHeight * 0.42), left: 40, right: 40 }
+                : { top: 80, bottom: 80, left: 420, right: 80 };
+            map.fitBounds(bounds, { padding, maxZoom: 16 });
         }
     }, [routes, ready]);
 
