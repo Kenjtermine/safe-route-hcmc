@@ -41,7 +41,7 @@ Giao diện đã thống nhất: `segment_station` (A tạo, B đọc) · `road_
 | # | Quyết định | TT |
 |---|---|---|
 | 15 | Nguồn cao độ đường đề xuất là DEM 30 m (SRTM hoặc Copernicus), lấy mẫu offline trong vùng MVP; nguồn/ảnh raster cuối cùng cần A xác nhận | 🟡 |
-| 16 | Đề xuất lấy cao độ ở đầu, giữa, cuối đoạn và dùng giá trị thấp nhất để hạn chế bỏ sót điểm trũng; `after_osm.sql` hiện lấy tâm đoạn. Chờ A xác nhận khả năng triển khai | 🟡 |
+| 16 | Đề xuất lấy cao độ ở đầu, giữa, cuối đoạn và dùng giá trị thấp nhất để hạn chế bỏ sót điểm trũng, B chốt đề xuất; `after_osm.sql` hiện lấy tâm đoạn. Tiến hành sửa về sau | ✅ |
 | 17 | Giao diện dữ liệu là cột `elevation_m` trong `segment_station`; script hiện gán placeholder 1,5 m và tái tạo bảng khi chạy. Chốt tên cột; nguồn cao độ thật và cách nạp chưa chốt | 🔶 |
 
 ### Explainability Engine
@@ -49,7 +49,7 @@ Giao diện đã thống nhất: `segment_station` (A tạo, B đọc) · `road_
 |---|---|---|
 | 18 | Delta có dấu, không dùng `abs`; so sánh có dung sai `EPS_TIME=1 phút`, `EPS_KM=0,1 km`, `EPS_RISK=0,05` | ✅ |
 | 19 | 11 ca A, B, C, D, E, F, G, H, I, J, X; thứ tự kiểm tra tách theo "có gì tốt hơn / tệ hơn" nên không chồng nhánh | ✅ |
-| 20 | API B cung cấp `explain()` một câu và `explain_pair()` hai câu; đề xuất tích hợp mặc định gọi `explain()` theo contract hiện có. C xác nhận hàm được gọi và cách hiển thị | 🟡 |
+| 20 | API B cung cấp `explain()` một câu và `explain_pair()` hai câu; đề xuất tích hợp mặc định gọi `explain()` theo contract hiện có. C xác nhận hàm được gọi là explain_pair và thêm phần recommend theo mẫu câu đã thiết kế trong bộ | ✅ |
 | 21 | Ca X trả chuỗi rỗng và ghi log. Đề xuất C ẩn vùng giải thích khi chuỗi rỗng; xác nhận ở tích hợp | 🟡 |
 
 ### Khảo sát (mục 2)

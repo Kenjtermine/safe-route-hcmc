@@ -209,7 +209,7 @@ def _fastest_sentence(case: str, fastest: dict, safest: dict, d: dict) -> str:
 
 # ---------- API ----------
 def explain_pair(fastest: dict, safest: dict) -> dict:
-    """Trả {"case", "fastest", "safest"}. Ca X: hai câu rỗng, phía UI nên ẩn phần giải thích."""
+    """Trả {"fastest", "safest", "better"}. Ca X: hai câu rỗng, phía UI nên ẩn phần giải thích."""
     case = classify(fastest, safest)
     if case == "X":
         return {"case": "X", "fastest": "", "safest": ""}
@@ -217,13 +217,13 @@ def explain_pair(fastest: dict, safest: dict) -> dict:
     if case == "H":
         logger.warning("Explain: ca bất thường, deltas=%s", d)
     return {
-        "case": case,
         "fastest": _fastest_sentence(case, fastest, safest, d),
         "safest": _safest_sentence(case, fastest, safest, d),
+        "safest_better": safest["max_risk"] < fastest["max_risk"],  # Safest tốt hơn Fastest ở ít nhất một chỉ số rủi ro
     }
 
 
 def explain(fastest: dict, safest: dict) -> str:
-    """Giao diện đã chốt với C: một câu giải thích (góc nhìn Safest so với Fastest).
+    """Một câu giải thích (góc nhìn Safest so với Fastest) mặc định ban đầu.
     Trả chuỗi rỗng khi dữ liệu vào không hợp lệ (ca X)."""
     return explain_pair(fastest, safest)["safest"]
