@@ -3,6 +3,7 @@ from datetime import datetime
 
 from psycopg import sql
 from psycopg.rows import dict_row
+from app.explain.engine import RISKY_PROB
 
 from app.core.db import get_connection
 
@@ -88,12 +89,15 @@ def _summarize(kind: str, rows: list[dict]) -> dict:
         if r["name"]:
             by_name[r["name"]] = by_name.get(r["name"], 0) + (r["length_m"] or 0)
     secs = sum(r["time_s"] or 0 for r in rows)
+    # bổ sung risky_km bị thiếu như đã chốt trong hợp đồng
+    risky_km = sum(r["length_m"] or 0 for r in rows if r["risk"] > RISKY_PROB) / 1000
     return {
         "kind": kind,
         "duration_min": max(1, round(secs / 60)),
         "distance_km": round(sum(r["length_m"] or 0 for r in rows) / 1000, 1),
         "via": sorted(by_name, key=by_name.get, reverse=True)[:2],
         "max_risk": float(max(r["risk"] for r in rows)),
+        "risky_km": round(risky_km, 2), # thêm risky_km vào kết quả trả về
         "clearance_m": None,
         "geometry": {"type": "LineString", "coordinates": coords},
         "edge_ids": [r["gid"] for r in rows],

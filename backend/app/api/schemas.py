@@ -24,6 +24,7 @@ class RouteOption(BaseModel):
     distance_km: float
     via: list[str]
     max_risk: float                  # p lớn nhất dọc tuyến, 0..1
+    risky_km: float                  # km có p > RISKY_PROB, 0..length_km
     clearance_m: float | None = None  # chưa có dữ liệu cao độ thật
     explanation: str = ""
     recommended: bool = False
