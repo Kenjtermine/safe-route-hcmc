@@ -66,7 +66,3 @@ def decay_factor(dist_meters: float) -> float:
         return 1.0
     return max(0.2, 5000.0 / dist_meters)
 
-def apply_decay(flood_prob: float, dist_meters: float, threshold=5000) -> float:
-    """Apply the documented distance decay (threshold retained for compatibility)."""
-    factor = 1.0 if dist_meters <= threshold else max(0.2, threshold / dist_meters)
-    return flood_prob * factor
