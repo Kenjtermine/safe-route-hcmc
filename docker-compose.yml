@@ -42,6 +42,7 @@ services:
     volumes:
       # Mount mã nguồn để --reload nhận thay đổi ngay
       - ./backend:/code
+      - ./scripts:/code/scripts
     depends_on:
       db:
         condition: service_healthy
