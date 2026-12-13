@@ -8,8 +8,8 @@ from app.explain.engine import explain_pair
 router = APIRouter(prefix="/api", tags=["routing"])
 
 
-def _level(p: float) -> str:
-    return "thấp" if p < 0.3 else "vừa" if p < 0.6 else "cao"
+# def _level(p: float) -> str:
+#     return "thấp" if p < 0.3 else "vừa" if p < 0.6 else "cao"
 
 
 # def _explain(fastest: dict, safest: dict) -> tuple[str, str, bool]:
@@ -27,13 +27,17 @@ def _level(p: float) -> str:
 
 @router.post("/route", response_model=RouteResponse)
 def post_route(req: RouteRequest):
+    beta = req.beta if req.beta is not None else BETA_SAFEST
     try:
-        fastest, safest, as_of = find_routes(req.origin, req.destination, req.beta or BETA_SAFEST)
+        fastest, safest, as_of = find_routes(req.origin, req.destination, beta)
     except OutOfAreaError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except NoRouteError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    f_text, s_text, safest_better = explain_pair(fastest, safest)
+    # f_text, s_text, safest_better = explain_pair(fastest, safest)
+    ex = explain_pair(fastest, safest) # trả dict
+    f_text, s_text = ex["fastest"], ex["safest"]
+    safest_better = ex.get("safest_better", False)
     return RouteResponse(
         fastest=RouteOption(**fastest, explanation=f_text, recommended=not safest_better),
         safest=RouteOption(**safest, explanation=s_text, recommended=safest_better),

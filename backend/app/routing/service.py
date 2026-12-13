@@ -100,6 +100,8 @@ def _summarize(kind: str, rows: list[dict]) -> dict:
         "kind": kind,
         "duration_min": max(1, round(secs / 60)),
         "distance_km": round(sum(r["length_m"] or 0 for r in rows) / 1000, 1),
+        "time_min": secs / 60,
+        "length_km": sum(r["length_m"] or 0 for r in rows) / 1000,
         "via": sorted(by_name, key=by_name.get, reverse=True)[:2],
         "max_risk": float(max(r["risk"] for r in rows)),
         "risky_km": round(risky_km, 2), # thêm risky_km vào kết quả trả về
