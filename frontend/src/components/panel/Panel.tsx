@@ -52,7 +52,7 @@ function RouteDetail({ route }: { route: RouteOption }) {
             {route.clearance_m != null && (
                 <p className="row">Cao độ mặt đường cao nhất (+{route.clearance_m} m so với mực triều)</p>
             )}
-            <p className="explain">{route.explanation}</p>
+            {route.explanation && <p className="explain">{route.explanation}</p>}
         </section>
     );
 }
