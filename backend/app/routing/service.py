@@ -10,6 +10,7 @@ from app.core.db import get_connection
 BETA_SAFEST = 20.0
 SNAP_MAX_M = 500
 LOW_CONF_M = 5000
+ROUTE_RISK_MIN = 0.05
 
 URBAN_SPEED_CAP_KMH = 40.0  # giả định tốc độ thực tế nội đô thấp hơn so với maxspeed trong OSM
 T_FWD = f"w.cost_s * GREATEST(1.0, COALESCE(w.maxspeed_forward, {URBAN_SPEED_CAP_KMH}) / {URBAN_SPEED_CAP_KMH})"
@@ -38,11 +39,13 @@ PATH_SQL = f"""
 SELECT p.path_seq, w.gid, w.name, w.length_m,
        CASE WHEN p.node = w.source THEN {T_FWD} ELSE {T_REV} END AS time_s,
        COALESCE(r.risk, 0) AS risk,
+       COALESCE(s.d_mua_m, 0) > {LOW_CONF_M} AS low_confidence,
        ST_AsGeoJSON(CASE WHEN p.node = w.source THEN w.the_geom
                          ELSE ST_Reverse(w.the_geom) END)::json AS geom
 FROM pgr_aStar(%s::text, %s::bigint, %s::bigint, directed => true) p
 JOIN ways w ON w.gid = p.edge
 LEFT JOIN road_segment_risk r ON r.segment_id = w.gid AND r.thoi_diem = %s
+LEFT JOIN segment_station s ON s.segment_id = w.gid
 ORDER BY p.path_seq
 """
 
@@ -82,6 +85,11 @@ def _edges_sql(conn, beta: float, t: datetime | None) -> str:
     return q.as_string(conn)
 
 
+def _path_rows(conn, cur, src: int, dst: int, beta: float, t: datetime | None) -> list[dict]:
+    cur.execute(PATH_SQL, (_edges_sql(conn, beta, t), src, dst, t))
+    return cur.fetchall()
+
+
 def _summarize(kind: str, rows: list[dict]) -> dict:
     if not rows:
         raise NoRouteError("Không tìm được đường nối hai điểm này.")
@@ -105,6 +113,10 @@ def _summarize(kind: str, rows: list[dict]) -> dict:
         "via": sorted(by_name, key=by_name.get, reverse=True)[:2],
         "max_risk": float(max(r["risk"] for r in rows)),
         "risky_km": round(risky_km, 2), # thêm risky_km vào kết quả trả về
+        "risk_segments": [
+            {"p": float(r["risk"]), "low_confidence": bool(r["low_confidence"]), "geometry": r["geom"]}
+            for r in rows if r["risk"] >= ROUTE_RISK_MIN and r["geom"]
+        ],
         "clearance_m": None,
         "geometry": {"type": "LineString", "coordinates": coords},
         "edge_ids": [r["gid"] for r in rows],
@@ -122,9 +134,26 @@ def find_routes(origin: LngLat, destination: LngLat, beta: float = BETA_SAFEST,
             raise NoRouteError("Điểm đi và điểm đến trùng nhau.")
         out = {}
         for kind, b in (("fastest", 0.0), ("safest", beta)):
-            cur.execute(PATH_SQL, (_edges_sql(conn, b, t), src, dst, t))
-            out[kind] = _summarize(kind, cur.fetchall())
+            out[kind] = _summarize(kind, _path_rows(conn, cur, src, dst, b, t))
     return out["fastest"], out["safest"], t
+
+
+def route_segments(origin: LngLat, destination: LngLat, beta: float = BETA_SAFEST,
+                   at: datetime | None = None):
+    """Trả (fastest, safest): mỗi tuyến là list (segment_id, length_m, time_s). Dùng cho scripts/evaluate."""
+    with get_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        t = at or latest_time(cur)
+        src = _snap(cur, origin, "Điểm xuất phát")
+        dst = _snap(cur, destination, "Điểm đến")
+        if src == dst:
+            raise NoRouteError("Điểm đi và điểm đến trùng nhau.")
+        out = []
+        for b in (0.0, beta):
+            rows = _path_rows(conn, cur, src, dst, b, t)
+            if not rows:
+                raise NoRouteError("Không tìm được đường nối hai điểm này.")
+            out.append([(r["gid"], float(r["length_m"] or 0), float(r["time_s"] or 0)) for r in rows])
+    return out[0], out[1]
 
 
 def risk_geojson(bbox: tuple[float, float, float, float], min_risk: float = 0.05) -> dict:

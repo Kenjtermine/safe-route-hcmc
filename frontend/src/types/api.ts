@@ -3,6 +3,7 @@ export interface Place { label: string; lngLat: LngLat }
 export type RouteKind = 'safest' | 'fastest';
 
 export interface RouteOption {
+    risk_segments: any[];
     kind: RouteKind;
     duration_min: number;
     distance_km: number;
