@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { PLACES } from '../../data/places';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { fmtAsOf } from '../../utils/format';
 import type { Place, RouteKind, RouteOption, RouteResponse } from '../../types/api';
 
 const fold = (s: string) =>
@@ -117,12 +118,14 @@ interface Props {
     onOrigin: (p: Place | null) => void; onDestination: (p: Place | null) => void; onSwap: () => void;
     routes: RouteResponse | null; loading: boolean; error: string | null;
     selected: RouteKind; onSelect: (k: RouteKind) => void;
+    asOf?: string | null;
 }
 
 export default function Panel(p: Props) {
     const isMobile = useIsMobile();
     const bodyRef = useRef<HTMLDivElement>(null);
     const hasSheet = !!(p.routes || p.loading || p.error);
+    const asOfText = fmtAsOf(p.asOf);
 
     // Báo chiều cao sheet cho CSS để thanh rủi ro nằm ngay trên nó
     useEffect(() => {
@@ -138,6 +141,11 @@ export default function Panel(p: Props) {
         <aside className="panel">
             <header className="panel__head">
                 <h1>SAFE ROUTE</h1>
+                {asOfText && (
+                    <span className='chip' title='Thời điểm dữ liệu'>
+                        <span className='live' />{asOfText}
+                    </span>
+                )}
             </header>
 
             <div className="places">
