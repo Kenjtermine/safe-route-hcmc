@@ -18,6 +18,12 @@ class LineString(BaseModel):
     coordinates: list[LngLat]
 
 
+class RiskSegment(BaseModel):
+    p: float
+    low_confidence: bool = False
+    geometry: dict
+
+
 class RouteOption(BaseModel):
     kind: Literal["safest", "fastest"]
     duration_min: int
@@ -29,6 +35,7 @@ class RouteOption(BaseModel):
     explanation: str = ""
     recommended: bool = False
     geometry: LineString
+    risk_segments: list[RiskSegment] = []
 
 
 class RouteResponse(BaseModel):

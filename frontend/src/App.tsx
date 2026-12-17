@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { FeatureCollection } from 'geojson';
 import { fetchRoutes } from './api/routes';
 import { fetchRisk } from './api/risk';
+import type { RiskCollection } from './api/risk';
 import { MAP_BOUNDS } from './config/map';
 import MapView from './components/map/MapView';
 import Panel from './components/panel/Panel';
@@ -14,7 +14,7 @@ export default function App() {
   const [selected, setSelected] = useState<RouteKind>('safest');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [riskData, setRiskData] = useState<FeatureCollection>();
+  const [riskData, setRiskData] = useState<RiskCollection>();
 
   useEffect(() => {
     setError(null);
@@ -41,7 +41,8 @@ export default function App() {
       <MapView origin={origin} destination={destination} routes={routes} selected={selected} onMapClick={onMapClick} riskData={riskData} />
       <Panel origin={origin} destination={destination} onOrigin={setOrigin} onDestination={setDestination}
         onSwap={() => { setOrigin(destination); setDestination(origin); }}
-        routes={routes} loading={loading} error={error} selected={selected} onSelect={setSelected} />
+        routes={routes} loading={loading} error={error} selected={selected} onSelect={setSelected} 
+         asOf={riskData?.as_of ?? routes?.as_of ?? null} />
       <div className="topbar">
         <button className="pill">ADMIN</button>
         <button className="avatar" aria-label="Tài khoản">

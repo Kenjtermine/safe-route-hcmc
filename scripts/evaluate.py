@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable
 
-from backend.app.explain.engine import RISKY_PROB, explain_pair   # RISKY_PROB: một nguồn duy nhất
+from app.explain.engine import RISKY_PROB, explain_pair   # RISKY_PROB: một nguồn duy nhất
 
 logger = logging.getLogger(__name__)
 
@@ -221,7 +221,7 @@ def load_risk_map(conn, thoi_diem: datetime) -> dict:
 
 def ablation_configs() -> dict:
     """Các biến thể để so sánh: có/không sàn báo động, decay mean/min."""
-    from backend.app.risk.compute import ComputeConfig
+    from app.risk.compute import ComputeConfig
     return {"base": ComputeConfig(),
             "alert_floor_on": ComputeConfig(use_alert_floor=True),
             "decay_min": ComputeConfig(decay_mode="min")}
@@ -229,7 +229,7 @@ def ablation_configs() -> dict:
 
 def replay_risks(conn, times, cfg) -> None:
     """Chạy compute cho từng mốc thời gian lịch sử (event stream giả lập), ghi vào road_segment_risk."""
-    from backend.app.risk.compute import run
+    from app.risk.compute import run
     for t in times:
         run(conn, t, cfg)
 

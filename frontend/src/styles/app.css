@@ -76,7 +76,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .map-controls .is-on { background: var(--tint-primary); color: var(--color-primary); }
 .legend { position: absolute; z-index: 2; right: 16px; bottom: 28px; width: 220px; padding: 10px 12px; background: #fff;
   border-radius: 12px; box-shadow: 0 1px 6px rgba(15, 23, 42, .15); text-align: center; font-size: 12px; transition: bottom .2s ease;}
-.legend__bar { display: block; height: 8px; margin: 8px 0 4px; border-radius: 4px;
+.legend__note { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; text-align: left;
+  font: 400 10px var(--font-body); line-height: 1.3; color: var(--color-neutral); }
+.legend__dash { flex: none; width: 22px; height: 0; border-top: 3px dashed var(--danger); }
+  .legend__bar { display: block; height: 8px; margin: 8px 0 4px; border-radius: 4px;
   background: linear-gradient(90deg, #fde68a, #fbbf24, #f97316, #dc2626, #7f1d1d); }
 .legend div { display: flex; justify-content: space-between; font: 400 10px var(--font-label); color: var(--color-neutral); }
 .pin { width: 20px; height: 20px; border-radius: 50%; border: 4px solid #fff; box-shadow: 0 1px 6px rgba(15, 23, 42, .4); }

@@ -212,11 +212,12 @@ def explain_pair(fastest: dict, safest: dict) -> dict:
     """Trả {"fastest", "safest", "better"}. Ca X: hai câu rỗng, phía UI nên ẩn phần giải thích."""
     case = classify(fastest, safest)
     if case == "X":
-        return {"case": "X", "fastest": "", "safest": ""}
+        return {"case": "X", "fastest": "", "safest": "", "safest_better": False}
     d = compute_deltas(fastest, safest)
     if case == "H":
         logger.warning("Explain: ca bất thường, deltas=%s", d)
     return {
+        "case": case,
         "fastest": _fastest_sentence(case, fastest, safest, d),
         "safest": _safest_sentence(case, fastest, safest, d),
         "safest_better": safest["max_risk"] < fastest["max_risk"],  # Safest tốt hơn Fastest ở ít nhất một chỉ số rủi ro

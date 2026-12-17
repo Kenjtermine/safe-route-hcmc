@@ -96,5 +96,5 @@ def test_abnormal_case_neutral_and_logs(caplog):
 def test_invalid_input_returns_empty_and_logs(caplog):
     with caplog.at_level(logging.ERROR):
         out = explain_pair(r(10, 3, 4, 0.9), r(10, 3, 0, 0.1))
-    assert out == {"case": "X", "fastest": "", "safest": ""}
+    assert out == {"case": "X", "fastest": "", "safest": "", "safest_better": False}
     assert caplog.messages
