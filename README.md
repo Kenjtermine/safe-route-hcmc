@@ -125,7 +125,30 @@ SELECT * FROM pgr_aStar(
   directed => true);
 ```
 
-**3. (Tuỳ chọn) Rủi ro giả để code routing/frontend trước**
+**3. Cao độ đoạn đường từ DEM (chạy tay, sau bước 2)**
+
+Bước 2 tạo `segment_station.elevation_m` = 1.5 (giá trị tạm) cho mọi đoạn. Bước này thay bằng cao độ thật lấy từ DEM Copernicus GLO-30 (30 m, mốc EGM2008): mỗi đoạn lấy 5 điểm dọc đường, dùng giá trị thấp nhất.
+
+Cần file `data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif` (không nằm trong git, lấy qua Drive của nhóm). Thư mục `data/dem` được mount chỉ đọc vào backend tại `/data/dem`.
+
+```bash
+# Cài thư viện cho script nạp dữ liệu (rasterio), chỉ cần một lần cho mỗi container
+docker compose exec backend pip install -r scripts/requirements.txt
+
+# Xem thống kê trước, không ghi DB
+docker compose exec backend python -m scripts.load_elevation --dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif --dry-run
+
+# Ghi vào DB (chạy lại nhiều lần vẫn cho cùng kết quả)
+docker compose exec backend python -m scripts.load_elevation --dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif
+```
+
+Lưu ý:
+
+- Chạy lại `load_osm.sh` sẽ tạo lại `segment_station` với cao độ 1.5, phải chạy lại `load_elevation`.
+- Build lại container backend (`docker compose up --build`) sẽ mất các gói đã cài tay, phải cài lại `scripts/requirements.txt`.
+- Sau khi đổi cao độ, rủi ro trong `road_segment_risk` cần được tính lại.
+
+**4. (Tuỳ chọn) Rủi ro giả để code routing/frontend trước**
 
 ```bash
 docker compose exec db psql -U <DB_USER> -d <DB_NAME> -f /seed/seed_fake_risk.sql

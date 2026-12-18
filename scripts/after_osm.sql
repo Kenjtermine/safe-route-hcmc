@@ -7,7 +7,7 @@ SELECT
     ST_Distance(m.geog, c.g)     AS d_mua_m,
     t.tram                       AS tram_trieu,
     ST_Distance(t.geog, c.g)     AS d_trieu_m,
-    1.5::double precision        AS elevation_m   -- TODO (Nguoi A): thay bang SRTM, hien la placeholder
+    1.5::double precision        AS elevation_m   -- giá trị tạm, được ghi đè bởi scripts/load_elevation.py
 FROM ways w
 CROSS JOIN LATERAL (SELECT ST_Centroid(w.the_geom)::geography AS g) c
 CROSS JOIN LATERAL (
