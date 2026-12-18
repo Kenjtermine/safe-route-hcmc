@@ -125,11 +125,20 @@ SELECT * FROM pgr_aStar(
   directed => true);
 ```
 
-**3. Cao độ đoạn đường từ DEM (chạy tay, sau bước 2)**
+**3. Cao độ và HAND của đoạn đường (chạy tay, sau bước 2)**
 
-Bước 2 tạo `segment_station.elevation_m` = 1.5 (giá trị tạm) cho mọi đoạn. Bước này thay bằng cao độ thật lấy từ DEM Copernicus GLO-30 (30 m, mốc EGM2008): mỗi đoạn lấy 5 điểm dọc đường, dùng giá trị thấp nhất.
+Bước 2 tạo `segment_station` với `elevation_m` = 1.5 (giá trị tạm), `dem_m` và `hand_m` = NULL. Script `scripts/load_elevation.py` đọc raster tại 5 điểm dọc mỗi đoạn, bỏ điểm rơi trên mặt nước (DEM <= 0 m, chỉnh bằng `--water-max`), lấy giá trị thấp nhất; đoạn không còn điểm hợp lệ (vd. cầu nằm hẳn trên sông) được ghi NULL.
 
-Cần file `data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif` (không nằm trong git, lấy qua Drive của nhóm). Thư mục `data/dem` được mount chỉ đọc vào backend tại `/data/dem`.
+| Cột           | Nguồn                                                                   |
+| ------------- | ----------------------------------------------------------------------- |
+| `elevation_m` | cột mô hình rủi ro đang dùng (mặc định của script: cao độ DEM)          |
+| `dem_m`       | cao độ Copernicus GLO-30 (30 m, mốc EGM2008)                            |
+| `hand_m`      | HAND: độ cao so với kênh rạch gần nhất (Copernicus GLO-30 HAND, cùng lưới) |
+
+Cần 2 file trong `data/dem/` (không nằm trong git, lấy qua Drive của nhóm). Thư mục này được mount chỉ đọc vào backend tại `/data/dem`.
+
+- `Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif`
+- `Copernicus_DSM_COG_10_N10_00_E106_00_HAND.tif`, tải tại `https://glo-30-hand.s3.us-west-2.amazonaws.com/v1/2021/Copernicus_DSM_COG_10_N10_00_E106_00_HAND.tif`
 
 ```bash
 # Cài thư viện cho script nạp dữ liệu (rasterio), chỉ cần một lần cho mỗi container
@@ -138,15 +147,20 @@ docker compose exec backend pip install -r scripts/requirements.txt
 # Xem thống kê trước, không ghi DB
 docker compose exec backend python -m scripts.load_elevation --dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif --dry-run
 
-# Ghi vào DB (chạy lại nhiều lần vẫn cho cùng kết quả)
+# Ghi cao độ DEM vào elevation_m và dem_m (chạy lại nhiều lần vẫn cho cùng kết quả)
 docker compose exec backend python -m scripts.load_elevation --dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif
+docker compose exec backend python -m scripts.load_elevation --dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif --column dem_m
+
+# Ghi HAND vào hand_m, dùng DEM làm mask mặt nước (HAND = 0 ở kênh rạch là giá trị hợp lệ)
+docker compose exec backend python -m scripts.load_elevation --column hand_m --dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_HAND.tif --water-mask-dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif
 ```
 
 Lưu ý:
 
-- Chạy lại `load_osm.sh` sẽ tạo lại `segment_station` với cao độ 1.5, phải chạy lại `load_elevation`.
+- Chạy lại `load_osm.sh` sẽ tạo lại `segment_station` (cao độ 1.5, `dem_m`/`hand_m` NULL), phải chạy lại `load_elevation`.
 - Build lại container backend (`docker compose up --build`) sẽ mất các gói đã cài tay, phải cài lại `scripts/requirements.txt`.
-- Sau khi đổi cao độ, rủi ro trong `road_segment_risk` cần được tính lại.
+- DB tạo từ trước khi có `dem_m`/`hand_m`: thêm cột bằng `ALTER TABLE segment_station ADD COLUMN IF NOT EXISTS dem_m double precision, ADD COLUMN IF NOT EXISTS hand_m double precision;`
+- Sau khi đổi `elevation_m`, rủi ro trong `road_segment_risk` cần được tính lại.
 
 **4. (Tuỳ chọn) Rủi ro giả để code routing/frontend trước**
 

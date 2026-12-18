@@ -1,10 +1,14 @@
-"""scripts/load_elevation.py: thay cao độ tạm 1.5 m trong segment_station.elevation_m
-bằng cao độ thật lấy từ DEM (Copernicus GLO-30, 30 m, mốc độ cao EGM2008).
+"""scripts/load_elevation.py: nạp giá trị raster (DEM hoặc HAND) vào một cột của segment_station.
+
+  * elevation_m (mặc định): cột mô hình rủi ro đang dùng; thay cao độ tạm 1.5 m;
+  * dem_m : cao độ Copernicus GLO-30 (30 m, mốc độ cao EGM2008);
+  * hand_m: HAND, độ cao so với kênh rạch gần nhất (Copernicus GLO-30 HAND, cùng lưới với DEM).
 
 Cách tính cho mỗi đoạn (segment_id = ways.gid):
   * lấy 5 điểm dọc đoạn đường: ST_LineInterpolatePoint(the_geom, f), f = 0, 0.25, 0.5, 0.75, 1;
-  * đọc cao độ DEM tại 5 điểm, bỏ giá trị nodata và điểm rơi trên mặt nước
-    (DEM <= --water-max; Copernicus làm phẳng sông/kênh về 0 m và không có mặt cầu);
+  * đọc raster tại 5 điểm, bỏ giá trị nodata và điểm rơi trên mặt nước: file DEM dùng làm mask
+    (--water-mask-dem, mặc định chính file --dem) có giá trị <= --water-max tại điểm đó.
+    Copernicus làm phẳng sông/kênh về 0 m và không có mặt cầu;
   * lấy GIÁ TRỊ NHỎ NHẤT (nước đọng ở chỗ thấp nhất của đoạn).
 Đoạn không còn điểm hợp lệ nào (vd. cầu nằm hẳn trên sông) thì ghi NULL.
 
@@ -14,6 +18,10 @@ Ghi vào DB bằng bảng tạm + COPY rồi một lệnh UPDATE. Kết quả ch
 Chạy (cần cài scripts/requirements.txt trong container trước):
   docker compose exec backend python -m scripts.load_elevation \
       --dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif [--dry-run]
+  # HAND vào hand_m, dùng DEM làm mask mặt nước (HAND = 0 ở kênh rạch là giá trị hợp lệ):
+  docker compose exec backend python -m scripts.load_elevation --column hand_m \
+      --dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_HAND.tif \
+      --water-mask-dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif
 
 Lưu ý: chạy lại scripts/load_osm.sh sẽ tạo lại segment_station với cao độ 1.5,
 phải chạy lại script này.
@@ -27,12 +35,14 @@ import numpy as np
 import rasterio
 from rasterio.transform import rowcol
 from rasterio.warp import transform as warp_transform
+from psycopg import sql
 from rasterio.windows import Window
 
 from app.core.db import get_connection
 
 DEFAULT_DEM = "/data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif"
 FRACTIONS = (0.0, 0.25, 0.5, 0.75, 1.0)
+COLUMNS = ("elevation_m", "dem_m", "hand_m")   # chỉ cho phép ghi vào các cột này
 LOW_ELEVATION_M = 1.54   # ngưỡng để đếm số đoạn "thấp" trong thống kê
 DEFAULT_WATER_MAX_M = 0.0
 # Một số DEM đánh dấu ô trống bằng giá trị âm rất lớn (vd. -32767) mà không khai báo nodata
@@ -102,8 +112,13 @@ def min_per_segment(seg_ids: np.ndarray, values: np.ndarray) -> dict[int, float 
     return {sid: None if v is None else round(v, 3) for sid, v in best.items()}
 
 
-def write_elevations(conn, elevations: dict[int, float | None]) -> int:
-    """Ghi bằng bảng tạm + COPY rồi một lệnh UPDATE; trả về số dòng được cập nhật."""
+def write_elevations(conn, elevations: dict[int, float | None], column: str = "elevation_m") -> int:
+    """Ghi vào segment_station.<column> bằng bảng tạm + COPY rồi một lệnh UPDATE.
+
+    Trả về số dòng được cập nhật.
+    """
+    if column not in COLUMNS:
+        raise ValueError(f"cột không hợp lệ: {column}")
     with conn.cursor() as cur:
         cur.execute(
             "CREATE TEMP TABLE tmp_elevation "
@@ -114,8 +129,10 @@ def write_elevations(conn, elevations: dict[int, float | None]) -> int:
             for sid, elev in elevations.items():
                 copy.write_row((sid, elev))
         cur.execute(
-            "UPDATE segment_station s SET elevation_m = t.elevation_m "
-            "FROM tmp_elevation t WHERE s.segment_id = t.segment_id"
+            sql.SQL(
+                "UPDATE segment_station s SET {} = t.elevation_m "
+                "FROM tmp_elevation t WHERE s.segment_id = t.segment_id"
+            ).format(sql.Identifier(column))
         )
         updated = cur.rowcount
     conn.commit()
@@ -155,10 +172,15 @@ def print_stats(total: int, elevations: dict[int, float | None], n_points: int,
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Nạp cao độ DEM vào segment_station.elevation_m")
-    parser.add_argument("--dem", default=DEFAULT_DEM, help=f"đường dẫn file DEM (mặc định {DEFAULT_DEM})")
+    parser = argparse.ArgumentParser(description="Nạp giá trị raster (DEM/HAND) vào segment_station")
+    parser.add_argument("--dem", default=DEFAULT_DEM,
+                        help=f"file raster cần đọc, DEM hoặc HAND (mặc định {DEFAULT_DEM})")
+    parser.add_argument("--column", choices=COLUMNS, default="elevation_m",
+                        help="cột của segment_station để ghi (mặc định elevation_m)")
+    parser.add_argument("--water-mask-dem", metavar="PATH",
+                        help="file DEM dùng làm mask mặt nước (mặc định chính file --dem)")
     parser.add_argument("--water-max", type=float, default=DEFAULT_WATER_MAX_M,
-                        help="điểm có DEM <= giá trị này (m) coi là mặt nước và bị bỏ (mặc định 0.0)")
+                        help="điểm có DEM mask <= giá trị này (m) coi là mặt nước và bị bỏ (mặc định 0.0)")
     parser.add_argument("--dry-run", action="store_true", help="chỉ in thống kê, không ghi DB")
     args = parser.parse_args(argv)
 
@@ -166,7 +188,8 @@ def main(argv: list[str] | None = None) -> int:
         seg_ids, xs, ys, total = fetch_points(conn)
         raw = sample_dem(args.dem, xs, ys)
         n_nodata = int(np.isnan(raw).sum())
-        values, n_water = drop_water(raw, raw, args.water_max)
+        mask = sample_dem(args.water_mask_dem, xs, ys) if args.water_mask_dem else raw
+        values, n_water = drop_water(raw, mask, args.water_max)
         elevations = min_per_segment(seg_ids, values)
         null_ids = [sid for sid, e in elevations.items() if e is None]
         print_stats(total, elevations, len(values), n_nodata, n_water,
@@ -175,8 +198,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             print("--dry-run: không ghi DB.")
             return 0
-        updated = write_elevations(conn, elevations)
-        print(f"Đã cập nhật elevation_m cho {updated} đoạn.")
+        updated = write_elevations(conn, elevations, args.column)
+        print(f"Đã cập nhật {args.column} cho {updated} đoạn.")
     return 0
 
 
