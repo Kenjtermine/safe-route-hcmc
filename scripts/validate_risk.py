@@ -270,8 +270,7 @@ def build_route_sets(roads, labels, min_segments, rng):
     for name,segs in pos_routes.items():
         p_len=sum(s['length_m'] for s in segs); p_hw=_mode([s['highway'] for s in segs])
         strict=[(n,rs) for n,rs in roads.items() if n not in pos_names and len(rs)>=min_segments and _mode([s['highway'] for s in rs])==p_hw and .5*p_len<=sum(s['length_m'] for s in rs)<=2*p_len]
-        pool=strict or [(n,rs) for n,rs in roads.items() if n not in pos_names and len(rs)>=min_segments and .5*p_len<=sum(s['length_m'] for s in rs)<=2*p_len]
-        candidates[name]=pool
+        candidates[name]=strict
     used=set(); neg_segs={}
     for name,pool in candidates.items():
         available=[x for x in pool if x[0] not in used]
