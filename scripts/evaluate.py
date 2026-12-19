@@ -27,7 +27,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable
 
-from app.explain.engine import RISKY_PROB, explain_pair   # RISKY_PROB: một nguồn duy nhất
+try:  # backend container puts /code/backend on PYTHONPATH
+    from app.explain.engine import RISKY_PROB, explain_pair
+except ModuleNotFoundError:  # repository-root invocation
+    from backend.app.explain.engine import RISKY_PROB, explain_pair
 
 logger = logging.getLogger(__name__)
 
@@ -220,11 +223,13 @@ def load_risk_map(conn, thoi_diem: datetime) -> dict:
 
 
 def ablation_configs() -> dict:
-    """Các biến thể để so sánh: có/không sàn báo động, decay mean/min."""
+    """Baseline and optional HAND-gated alert floor from the risk configuration."""
     from app.risk.compute import ComputeConfig
+    from app.risk.logic import load_risk_config
+    rules = load_risk_config()
+    rules["hand_alert_floor"]["enabled"] = True
     return {"base": ComputeConfig(),
-            "alert_floor_on": ComputeConfig(use_alert_floor=True),
-            "decay_min": ComputeConfig(decay_mode="min")}
+            "hand_alert_floor_on": ComputeConfig(risk_rules=rules)}
 
 
 def replay_risks(conn, times, cfg) -> None:

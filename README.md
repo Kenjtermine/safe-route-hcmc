@@ -134,6 +134,7 @@ Bước 2 tạo `segment_station` với `elevation_m` = 1.5 (giá trị tạm), 
 | `elevation_m` | cột mô hình rủi ro đang dùng (mặc định của script: cao độ DEM)          |
 | `dem_m`       | cao độ Copernicus GLO-30 (30 m, mốc EGM2008)                            |
 | `hand_m`      | HAND: độ cao so với kênh rạch gần nhất (Copernicus GLO-30 HAND, cùng lưới) |
+| `rel_m`       | DEM tại đoạn trừ median DEM trong vùng tròn W=1000 m; lấy thấp nhất trong 5 mẫu |
 
 Cần 2 file trong `data/dem/` (không nằm trong git, lấy qua Drive của nhóm). Thư mục này được mount chỉ đọc vào backend tại `/data/dem`.
 
@@ -153,13 +154,19 @@ docker compose exec backend python -m scripts.load_elevation --dem /data/dem/Cop
 
 # Ghi HAND vào hand_m, dùng DEM làm mask mặt nước (HAND = 0 ở kênh rạch là giá trị hợp lệ)
 docker compose exec backend python -m scripts.load_elevation --column hand_m --dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_HAND.tif --water-mask-dem /data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif
+
+# Xem thống kê rel_m W=1000 m mà chưa ghi DB
+docker compose exec backend python -m scripts.load_rel_m --window-m 1000 --dry-run
+
+# Ghi rel_m vào segment_station
+docker compose exec backend python -m scripts.load_rel_m --window-m 1000
 ```
 
 Lưu ý:
 
-- Chạy lại `load_osm.sh` sẽ tạo lại `segment_station` (cao độ 1.5, `dem_m`/`hand_m` NULL), phải chạy lại `load_elevation`.
+- Chạy lại `load_osm.sh` sẽ tạo lại `segment_station` (cao độ 1.5, `dem_m`/`hand_m`/`rel_m` NULL), phải chạy lại `load_elevation` và `load_rel_m`.
 - Build lại container backend (`docker compose up --build`) sẽ mất các gói đã cài tay, phải cài lại `scripts/requirements.txt`.
-- DB tạo từ trước khi có `dem_m`/`hand_m`: thêm cột bằng `ALTER TABLE segment_station ADD COLUMN IF NOT EXISTS dem_m double precision, ADD COLUMN IF NOT EXISTS hand_m double precision;`
+- DB tạo từ trước khi có `dem_m`/`hand_m`/`rel_m`: thêm cột bằng `ALTER TABLE segment_station ADD COLUMN IF NOT EXISTS dem_m double precision, ADD COLUMN IF NOT EXISTS hand_m double precision, ADD COLUMN IF NOT EXISTS rel_m double precision;`
 - Sau khi đổi `elevation_m`, rủi ro trong `road_segment_risk` cần được tính lại.
 
 **4. (Tuỳ chọn) Rủi ro giả để code routing/frontend trước**

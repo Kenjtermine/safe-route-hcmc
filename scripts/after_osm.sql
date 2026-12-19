@@ -9,7 +9,8 @@ SELECT
     ST_Distance(t.geog, c.g)     AS d_trieu_m,
     1.5::double precision        AS elevation_m,  -- giá trị tạm, được ghi đè bởi scripts/load_elevation.py
     NULL::double precision       AS dem_m,        -- do scripts/load_elevation.py ghi
-    NULL::double precision       AS hand_m        -- do scripts/load_elevation.py ghi
+    NULL::double precision       AS hand_m,       -- do scripts/load_elevation.py ghi
+    NULL::double precision       AS rel_m         -- do scripts/load_rel_m.py ghi
 FROM ways w
 CROSS JOIN LATERAL (SELECT ST_Centroid(w.the_geom)::geography AS g) c
 CROSS JOIN LATERAL (
@@ -23,6 +24,7 @@ CROSS JOIN LATERAL (
     ORDER BY s.geog <-> c.g LIMIT 1
 ) t;
 ALTER TABLE segment_station ADD PRIMARY KEY (segment_id);
+ALTER TABLE segment_station ADD COLUMN IF NOT EXISTS rel_m double precision;
 
 SELECT tram_mua, tram_trieu, count(*) AS so_doan,
        round(avg(d_mua_m)) AS tb_cach_tram_mua_m

@@ -1,199 +1,168 @@
-"""risk/compute.py: tính flood_probability cho mọi đoạn đường tại một thời điểm.
-
-Luồng:  số đo mưa/triều  +  segment_station  +  độ cao đoạn đường
-          -> compute_segment_risks()   (hàm THUẦN, test được không cần DB)
-          -> write_risks()             (upsert vào road_segment_risk)
-`run()` nối các bước trên; Lambda (EventBridge) chỉ cần gọi run().
-
-Khớp với 02_schema.sql:
-  * mưa : rain_10min(tram, ts, mua_10phut_mm)  - số đo 10 phút, ts là mốc KẾT THÚC khoảng
-  * triều: tide_daily(tram, ngay, dinh_trieu_m, chan_trieu_m, muc_bao_dong, nghi_van) - theo NGÀY
-  * ghi : road_segment_risk(segment_id, thoi_diem, risk), segment_id = ways.gid
-
-segment_station do A tạo trong after_osm.sql: MỘT dòng cho mỗi đoạn (khóa chính segment_id) gồm
-  segment_id, tram_mua, d_mua_m, tram_trieu, d_trieu_m, elevation_m
-  (elevation_m hiện là placeholder 1,5 m, A sẽ thay bằng SRTM; khoảng cách tính tại tâm đoạn)
-"""
+"""Compute segment flood risk from rel_m and recent station rainfall."""
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-from .logic import decay_factor, flood_probability
+from .logic import decay_factor, flood_probability, load_risk_config
 
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------- kiểu dữ liệu
 @dataclass(frozen=True)
 class RainReading:
-    ts: datetime                 # rain_10min.ts (mốc kết thúc khoảng 10 phút)
-    mm: float                    # rain_10min.mua_10phut_mm
+    ts: datetime
+    mm: float
 
 
 @dataclass(frozen=True)
 class TideReading:
-    ngay: date                   # tide_daily.ngay
-    peak_m: float                # tide_daily.dinh_trieu_m, dùng làm mực nước tính ΔH
-    trough_m: float | None       # tide_daily.chan_trieu_m (chưa dùng)
-    alert: int                   # tide_daily.muc_bao_dong: 0..3, đã có sẵn, không tự tính lại
-    suspect: bool                # tide_daily.nghi_van
+    ngay: date
+    peak_m: float
+    trough_m: float | None
+    alert: int
+    suspect: bool
 
 
 @dataclass(frozen=True)
 class SegmentInfo:
-    segment_id: int              # ways.gid
-    elevation_m: float | None
+    segment_id: int
+    rel_m: float | None
+    hand_m: float | None
     rain_station: str | None
     rain_dist_m: float | None
-    tide_station: str | None
-    tide_dist_m: float | None
+    tide_station: str | None = None
+    tide_dist_m: float | None = None
 
 
 @dataclass
 class ComputeConfig:
-    rain_1h_ref_mm: float = 50.0       # ngưỡng vượt công suất thoát nước theo 1 giờ
-    rain_2h_ref_mm: float = 70.0       # ngưỡng theo 2 giờ; mưa 2h được quy đổi về thang 1h
-    use_alert_floor: bool = False      # trục báo động: mặc định TẮT
-    decay_mode: str = "mean"           # "mean" (trung bình 2 hệ số) | "min"
-    datum_offset_m: float = 0.0        # cộng vào mực nước để đưa về cùng mốc độ cao với DEM
-    stale_after_h: float = 3.0         # mưa: số đo cũ hơn ngưỡng này thì chỉ ghi log
-    tide_stale_after_days: int = 1     # triều: số đo cũ hơn số ngày này thì chỉ ghi log
-    skip_suspect_tide: bool = True     # bỏ qua dòng tide_daily có nghi_van = true
-    tide_lookback_days: int = 14       # chỉ nạp số đo triều trong ngần ấy ngày gần nhất
-
-    def __post_init__(self):
-        if self.decay_mode not in ("mean", "min"):
-            raise ValueError("decay_mode phải là 'mean' hoặc 'min'")
+    rain_1h_ref_mm: float = 50.0
+    rain_2h_ref_mm: float = 70.0
+    stale_after_h: float = 3.0
+    tide_stale_after_days: int = 1
+    skip_suspect_tide: bool = True
+    tide_lookback_days: int = 14
+    risk_rules: dict = field(default_factory=load_risk_config)
 
 
 @dataclass
 class ComputeStats:
     computed: int = 0
-    skipped_no_elevation: int = 0
-    skipped_no_station: int = 0        # đoạn chưa được gán trạm trong segment_station
-    skipped_no_data: int = 0           # trạm được gán nhưng chưa có số đo dùng được
-    stale_segments: int = 0            # đoạn dùng số đo cũ hơn ngưỡng
-
-
-# ---------------------------------------------------------------- hàm thuần
-def _hours(a: datetime, b: datetime) -> float:
-    return (a - b).total_seconds() / 3600
+    rel_m_null_as_normal: int = 0
+    skipped_no_station: int = 0
+    skipped_no_data: int = 0
+    stale_segments: int = 0
 
 
 def latest_asof(series, thoi_diem: datetime):
-    """Số đo mưa gần nhất có ts <= thoi_diem (không cần series đã sắp xếp)."""
-    best = None
-    for r in series:
-        if r.ts <= thoi_diem and (best is None or r.ts > best.ts):
-            best = r
-    return best
+    """Latest rain observation at or before the requested time."""
+    return max((r for r in series if r.ts <= thoi_diem), key=lambda r: r.ts, default=None)
 
 
 def _window_sum(series, anchor: datetime, hours: float):
-    """Tổng mưa các số đo 10 phút có ts trong (anchor - hours, anchor]."""
+    """Sum records in (anchor-hours, anchor], preserving existing 1h/2h scaling."""
     vals = [r.mm for r in series if anchor - timedelta(hours=hours) < r.ts <= anchor]
     return sum(vals), len(vals)
 
 
-def effective_rain(series, thoi_diem: datetime, cfg: ComputeConfig):
-    """Trả (mưa quy đổi theo thang 1 giờ, stale) hoặc None nếu trạm chưa có số đo nào.
+def effective_rain(series, thoi_diem: datetime, cfg: ComputeConfig,
+                   data_range: tuple[datetime, datetime] | None = None):
+    """Return (mm on the existing 1-hour scale, stale), zero for an empty in-range window.
 
-    Có số đo trong 2 giờ gần nhất: neo cửa sổ tại thoi_diem.
-    Không có (trạm mất dữ liệu): quy tắc "dùng giá trị gần nhất có sẵn" nghĩa là neo cửa sổ
-    tại số đo gần nhất, rồi mới cộng dồn.
-    Kết quả = max(tổng 1h, tổng 2h quy đổi bằng 1h_ref/2h_ref).
+    With no explicit coverage range, use the min/max timestamps in `series`. DB callers pass
+    a per-station coverage range. A requested time outside that inclusive range is missing;
+    no reading in the preceding two hours while inside the range means 0 mm, never rain carried
+    forward from an earlier event.
     """
-    latest = latest_asof(series, thoi_diem)
-    if latest is None:
+    if data_range is None:
+        if not series:
+            return None
+        data_range = (min(r.ts for r in series), max(r.ts for r in series))
+    start, end = data_range
+    if thoi_diem < start or thoi_diem > end:
         return None
-    _, n_recent = _window_sum(series, thoi_diem, 2)
-    anchor = thoi_diem if n_recent else latest.ts
-    s1, _ = _window_sum(series, anchor, 1)
-    s2, _ = _window_sum(series, anchor, 2)
-    stale = _hours(thoi_diem, latest.ts) > cfg.stale_after_h
-    return max(s1, s2 * cfg.rain_1h_ref_mm / cfg.rain_2h_ref_mm), stale
+    s1, n1 = _window_sum(series, thoi_diem, 1)
+    s2, n2 = _window_sum(series, thoi_diem, 2)
+    if n2 == 0:
+        return 0.0, False
+    mm = max(s1, s2 * cfg.rain_1h_ref_mm / cfg.rain_2h_ref_mm)
+    latest = latest_asof(series, thoi_diem)
+    stale = latest is not None and (thoi_diem - latest.ts).total_seconds() / 3600 > cfg.stale_after_h
+    return mm, stale
 
 
 def latest_tide(series, thoi_diem: datetime, cfg: ComputeConfig):
-    """Dòng tide_daily mới nhất có ngay <= ngày của thoi_diem; trả (TideReading, stale) hoặc None."""
     today = thoi_diem.date()
-    cands = [r for r in series
-             if r.ngay <= today and not (cfg.skip_suspect_tide and r.suspect)]
-    if not cands:
+    candidates = [r for r in series
+                  if r.ngay <= today and not (cfg.skip_suspect_tide and r.suspect)]
+    if not candidates:
         return None
-    best = max(cands, key=lambda r: r.ngay)
+    best = max(candidates, key=lambda r: r.ngay)
     return best, (today - best.ngay).days > cfg.tide_stale_after_days
 
 
-def combined_decay(rain_dist_m: float, tide_dist_m: float, mode: str) -> float:
-    """Kết hợp hệ số decay của hai trạm (trung bình HỆ SỐ, không trung bình khoảng cách)."""
-    fr, ft = decay_factor(rain_dist_m), decay_factor(tide_dist_m)
-    return min(fr, ft) if mode == "min" else (fr + ft) / 2
-
-
-def compute_segment_risks(segments, rain_series, tide_series, thoi_diem, cfg=None):
-    """Hàm thuần. rain_series: {tram: [RainReading]}, tide_series: {tram: [TideReading]}.
-
-    Trả ([(segment_id, thoi_diem, risk)], ComputeStats).
-    """
+def compute_segment_risks(segments, rain_series, tide_series, thoi_diem,
+                          cfg: ComputeConfig | None = None,
+                          rain_ranges: dict[str, tuple[datetime, datetime]] | None = None):
+    """Pure risk computation. NULL rel_m is normal; missing rain coverage skips that segment."""
     cfg = cfg or ComputeConfig()
+    rain_ranges = rain_ranges or {}
     stats = ComputeStats()
-
-    # tính một lần cho mỗi trạm, không tính lại theo từng đoạn
-    rain_by_station = {st: effective_rain(s, thoi_diem, cfg) for st, s in rain_series.items()}
-    tide_by_station = {st: latest_tide(s, thoi_diem, cfg) for st, s in tide_series.items()}
+    rain_by_station = {
+        station: effective_rain(series, thoi_diem, cfg, rain_ranges.get(station))
+        for station, series in rain_series.items()
+    }
+    use_hand_floor = bool(cfg.risk_rules["hand_alert_floor"]["enabled"])
+    tide_by_station = ({station: latest_tide(series, thoi_diem, cfg)
+                        for station, series in tide_series.items()} if use_hand_floor else {})
 
     rows = []
     for seg in segments:
-        if None in (seg.rain_station, seg.tide_station, seg.rain_dist_m, seg.tide_dist_m):
+        if seg.rel_m is None:
+            stats.rel_m_null_as_normal += 1
+        if seg.rain_station is None or seg.rain_dist_m is None:
             stats.skipped_no_station += 1
             continue
-        if seg.elevation_m is None:
-            stats.skipped_no_elevation += 1
-            continue
         rain = rain_by_station.get(seg.rain_station)
-        tide = tide_by_station.get(seg.tide_station)
-        if rain is None or tide is None:
+        if rain is None:
             stats.skipped_no_data += 1
             continue
-
         rain_mm, rain_stale = rain
-        tide_reading, tide_stale = tide
-        if rain_stale or tide_stale:
+        if rain_stale:
             stats.stale_segments += 1
 
-        delta_h = tide_reading.peak_m + cfg.datum_offset_m - seg.elevation_m
-        alert = tide_reading.alert if cfg.use_alert_floor else 0
-        p = flood_probability(delta_h, rain_mm, alert, use_alert_floor=cfg.use_alert_floor)
-        p *= combined_decay(seg.rain_dist_m, seg.tide_dist_m, cfg.decay_mode)
-        rows.append((seg.segment_id, thoi_diem, round(min(max(p, 0.0), 1.0), 4)))
+        alert = 0
+        if (use_hand_floor and seg.hand_m is not None and
+                seg.hand_m <= cfg.risk_rules["hand_alert_floor"]["max_hand_m"] and
+                seg.tide_station is not None):
+            tide = tide_by_station.get(seg.tide_station)
+            if tide is not None:
+                reading, tide_stale = tide
+                alert = reading.alert
+                if tide_stale:
+                    stats.stale_segments += 1
+
+        probability = flood_probability(
+            seg.rel_m, rain_mm, alert=alert, hand_m=seg.hand_m, config=cfg.risk_rules)
+        probability *= decay_factor(seg.rain_dist_m)
+        rows.append((seg.segment_id, thoi_diem, round(min(max(probability, 0.0), 1.0), 4)))
         stats.computed += 1
 
     if stats.stale_segments:
-        logger.warning("compute: %d đoạn dùng số đo cũ hơn ngưỡng (mưa %.1fh, triều %d ngày)",
-                       stats.stale_segments, cfg.stale_after_h, cfg.tide_stale_after_days)
+        logger.warning("compute: %d segments used stale rain/tide observations", stats.stale_segments)
     return rows, stats
 
 
-# ---------------------------------------------------------------- vào/ra DB (CHƯA chạy thử với DB thật)
 SQL_SEGMENTS = """
-SELECT segment_id, elevation_m, tram_mua, d_mua_m, tram_trieu, d_trieu_m
+SELECT segment_id, rel_m, hand_m, tram_mua, d_mua_m, tram_trieu, d_trieu_m
 FROM segment_station
 """
-# số đo mưa trong 2 giờ trước thoi_diem
+SQL_RAIN_RANGE = """SELECT tram, min(ts), max(ts) FROM rain_10min
+                     WHERE mua_10phut_mm IS NOT NULL GROUP BY tram"""
 SQL_RAIN_RECENT = """SELECT tram, ts, mua_10phut_mm FROM rain_10min
-                     WHERE ts > %s AND ts <= %s"""
-# 2 giờ trước số đo gần nhất của MỖI trạm (dùng khi trạm mất dữ liệu)
-SQL_RAIN_AROUND_LATEST = """
-WITH latest AS (
-  SELECT tram, max(ts) AS ts FROM rain_10min WHERE ts <= %s GROUP BY tram
-)
-SELECT r.tram, r.ts, r.mua_10phut_mm
-FROM rain_10min r JOIN latest l ON l.tram = r.tram
-WHERE r.ts > l.ts - interval '2 hours' AND r.ts <= l.ts
-"""
+                     WHERE ts > %s AND ts <= %s AND mua_10phut_mm IS NOT NULL"""
 SQL_TIDE = """SELECT tram, ngay, dinh_trieu_m, chan_trieu_m, muc_bao_dong, nghi_van
               FROM tide_daily
               WHERE ngay <= %s AND ngay > %s AND dinh_trieu_m IS NOT NULL"""
@@ -210,26 +179,25 @@ def _fetch(conn, sql, params=()):
 
 def load_inputs(conn, thoi_diem: datetime, cfg: ComputeConfig):
     segments = [SegmentInfo(*row) for row in _fetch(conn, SQL_SEGMENTS)]
-
-    rain: dict[str, dict[datetime, RainReading]] = {}
-    rows = (_fetch(conn, SQL_RAIN_RECENT, (thoi_diem - timedelta(hours=2), thoi_diem))
-            + _fetch(conn, SQL_RAIN_AROUND_LATEST, (thoi_diem,)))
-    for tram, ts, mm in rows:
-        if mm is not None:
-            rain.setdefault(tram, {})[ts] = RainReading(ts, float(mm))
-    rain_series = {tram: list(d.values()) for tram, d in rain.items()}
+    ranges = {station: (start, end) for station, start, end in _fetch(conn, SQL_RAIN_RANGE)}
+    rain: dict[str, dict[datetime, RainReading]] = {station: {} for station in ranges}
+    for station, ts, mm in _fetch(conn, SQL_RAIN_RECENT,
+                                  (thoi_diem - timedelta(hours=2), thoi_diem)):
+        rain.setdefault(station, {})[ts] = RainReading(ts, float(mm))
+    rain_series = {station: list(readings.values()) for station, readings in rain.items()}
 
     tide_series: dict[str, list[TideReading]] = {}
-    since = thoi_diem.date() - timedelta(days=cfg.tide_lookback_days)
-    for tram, ngay, peak, trough, muc, nghi in _fetch(conn, SQL_TIDE, (thoi_diem.date(), since)):
-        tide_series.setdefault(tram, []).append(TideReading(
-            ngay, float(peak), None if trough is None else float(trough),
-            int(muc or 0), bool(nghi)))
-    return segments, rain_series, tide_series
+    if cfg.risk_rules["hand_alert_floor"]["enabled"]:
+        since = thoi_diem.date() - timedelta(days=cfg.tide_lookback_days)
+        for station, day, peak, trough, level, suspect in _fetch(
+                conn, SQL_TIDE, (thoi_diem.date(), since)):
+            tide_series.setdefault(station, []).append(TideReading(
+                day, float(peak), None if trough is None else float(trough),
+                int(level or 0), bool(suspect)))
+    return segments, rain_series, tide_series, ranges
 
 
 def write_risks(conn, rows) -> None:
-    """Upsert trong một giao dịch: chạy lại cùng thoi_diem không tạo dòng trùng."""
     if not rows:
         return
     with conn.cursor() as cur:
@@ -238,15 +206,15 @@ def write_risks(conn, rows) -> None:
 
 
 def floor_to_10min(dt: datetime) -> datetime:
-    """Làm tròn xuống mốc 10 phút (khớp rain_10min.ts); chạy lại trong cùng mốc thì upsert đè lên nhau."""
     return dt.replace(minute=dt.minute - dt.minute % 10, second=0, microsecond=0)
 
 
 def run(conn, thoi_diem: datetime, cfg: ComputeConfig | None = None) -> ComputeStats:
     cfg = cfg or ComputeConfig()
     thoi_diem = floor_to_10min(thoi_diem)
-    segments, rain_series, tide_series = load_inputs(conn, thoi_diem, cfg)
-    rows, stats = compute_segment_risks(segments, rain_series, tide_series, thoi_diem, cfg)
+    segments, rain_series, tide_series, rain_ranges = load_inputs(conn, thoi_diem, cfg)
+    rows, stats = compute_segment_risks(
+        segments, rain_series, tide_series, thoi_diem, cfg, rain_ranges)
     write_risks(conn, rows)
     logger.info("compute %s: %s", thoi_diem.isoformat(), stats)
     return stats
