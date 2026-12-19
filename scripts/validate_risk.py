@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import math
 import os
 import random
@@ -20,6 +21,7 @@ REQUIRED = {"name", "osm_name", "n_ways", "total_length_m", "label_level", "mech
             "source_id", "source_url", "source_date", "event_date", "cluster", "rep_lon", "rep_lat"}
 QS = (5, 10, 15, 20, 25, 30, 40)
 METRICS = ("dem_m", "hand_m", "rel_m")
+RASTER_DEM = "/data/dem/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif"
 
 
 def normalize_name(value: str) -> str:
@@ -71,13 +73,68 @@ def quantile(values, q):
 def summarize_route(segments, network_thresholds):
     out = {"name": segments[0]["norm"], "n_segments": len(segments),
            "length_m": sum(s["length_m"] for s in segments),
-           "highway": _mode([s["highway"] for s in segments])}
+           "highway": _mode([s["highway"] for s in segments]),
+           "n_components": count_components(segments)}
     for metric in METRICS:
         values = [s[metric] for s in segments if s[metric] is not None]
         out[f"{metric}_q25"] = quantile(values, .25) if values else None
+        ordered = order_connected_segments([s for s in segments if s[metric] is not None])
+        for width in (3, 5):
+            means = [sum(float(chain[i+j][metric]) for j in range(width))/width
+                     for chain in ordered for i in range(max(0, len(chain)-width+1))]
+            out[f"{metric}_rolling{width}_min"] = min(means) if means else None
+        # Approximate 1 km chunks follow connected OSM-node chains; a segment crossing a bin boundary stays whole.
+        chunks=[]
+        for chain in ordered:
+            acc=[];dist=0.0
+            for seg in chain:
+                acc.append(float(seg[metric]));dist+=float(seg["length_m"])
+                if dist>=1000:
+                    chunks.append(quantile(acc,.25));acc=[];dist=0.0
+            if acc:chunks.append(quantile(acc,.25))
+        out[f"{metric}_chunk1km_min"] = min(chunks) if chunks and out["length_m"]>2000 else None
         for q, threshold in network_thresholds[metric].items():
             out[f"{metric}_below_q{q}"] = sum(v <= threshold for v in values) / len(values) if values and not math.isnan(threshold) else None
     return out
+
+
+def count_components(segments):
+    if not segments or any("source" not in s or "target" not in s for s in segments):return 1 if segments else 0
+    adjacency=defaultdict(list)
+    for i,s in enumerate(segments):adjacency[s["source"]].append(i);adjacency[s["target"]].append(i)
+    unseen=set(range(len(segments)));count=0
+    while unseen:
+        count+=1;stack=[unseen.pop()]
+        while stack:
+            i=stack.pop()
+            for node in (segments[i]["source"],segments[i]["target"]):
+                for nxt in adjacency[node]:
+                    if nxt in unseen:unseen.remove(nxt);stack.append(nxt)
+    return count
+
+
+def order_connected_segments(segments):
+    """Greedily trace each connected component by OSM source/target nodes, never joining disconnected parts."""
+    if not segments:return []
+    if any("source" not in s or "target" not in s for s in segments):
+        return [sorted(segments,key=lambda s:s.get("gid",0))]
+    adjacency=defaultdict(list)
+    for i,s in enumerate(segments):
+        adjacency[s["source"]].append(i);adjacency[s["target"]].append(i)
+    unused=set(range(len(segments)));chains=[]
+    while unused:
+        # Prefer a degree-one endpoint; cycles start at the smallest node id.
+        endpoints=[n for n in adjacency if any(i in unused for i in adjacency[n])]
+        node=min((n for n in endpoints if sum(i in unused for i in adjacency[n])==1),default=min(endpoints))
+        chain=[]
+        while True:
+            options=[i for i in adjacency[node] if i in unused]
+            if not options:break
+            i=min(options,key=lambda j:segments[j].get("gid",j));unused.remove(i)
+            seg=segments[i];chain.append(seg)
+            node=seg["target"] if seg["source"]==node else seg["source"]
+        if chain:chains.append(chain)
+    return chains
 
 
 def _mode(values):
@@ -103,23 +160,71 @@ def compute_rel_m(conn, window_m):
         return dict(cur.fetchall())
 
 
-def load_network(conn, window_m):
-    rel = compute_rel_m(conn, window_m)
+def compute_raster_rel(conn, window_m, dem_path=RASTER_DEM):
+    """Raster rel: DEM minus circular-neighbourhood median at 5 points per segment."""
+    import numpy as np
+    import rasterio
+    from rasterio.windows import from_bounds
+    from scipy.ndimage import median_filter
+
+    with conn.cursor() as cur:
+        cur.execute("""SELECT w.gid, ST_X(p.geom), ST_Y(p.geom)
+                    FROM ways w CROSS JOIN unnest(ARRAY[0.,.25,.5,.75,1.]::float8[]) f(frac)
+                    CROSS JOIN LATERAL (SELECT ST_LineInterpolatePoint(w.the_geom,f.frac) geom) p
+                    ORDER BY w.gid, f.frac""")
+        samples=cur.fetchall()
+    if not samples: return {}
+    xs=np.asarray([r[1] for r in samples]); ys=np.asarray([r[2] for r in samples])
+    gids=np.asarray([r[0] for r in samples],dtype=np.int64)
+    with rasterio.open(dem_path) as ds:
+        if ds.crs is None or ds.crs.to_epsg()!=4326:
+            raise ValueError("Raster rel currently requires DEM in EPSG:4326")
+        lat=float(np.median(ys)); px=abs(ds.transform.a)*111320*math.cos(math.radians(lat)); py=abs(ds.transform.e)*111320
+        pad_x=window_m/(111320*math.cos(math.radians(lat)));pad_y=window_m/111320
+        bounds=(max(ds.bounds.left,float(xs.min())-pad_x),max(ds.bounds.bottom,float(ys.min())-pad_y),
+                min(ds.bounds.right,float(xs.max())+pad_x),min(ds.bounds.top,float(ys.max())+pad_y))
+        win=from_bounds(*bounds, transform=ds.transform).round_offsets().round_lengths()
+        arr=ds.read(1,window=win,masked=True).astype("float32").filled(np.nan)
+        if ds.nodata is not None: arr[arr==ds.nodata]=np.nan
+        ry=max(1,int(math.ceil(window_m/py))); rx=max(1,int(math.ceil(window_m/px)))
+        yy,xx=np.ogrid[-ry:ry+1,-rx:rx+1]
+        footprint=((yy*py)**2+(xx*px)**2)<=window_m**2
+        # The raster covers the study area; edge padding avoids inventing low values.
+        filtered=median_filter(np.nan_to_num(arr,nan=float(np.nanmedian(arr))),footprint=footprint,mode="nearest")
+        rows,cols=rasterio.transform.rowcol(ds.transform,xs,ys)
+        rows=np.asarray(rows)-int(win.row_off);cols=np.asarray(cols)-int(win.col_off)
+        inside=(rows>=0)&(rows<arr.shape[0])&(cols>=0)&(cols<arr.shape[1])
+        vals=np.full(len(samples),np.nan,dtype=float); med=np.full(len(samples),np.nan,dtype=float)
+        vals[inside]=arr[rows[inside],cols[inside]];med[inside]=filtered[rows[inside],cols[inside]]
+        valid=np.isfinite(vals)&np.isfinite(med)&(vals>-100)
+        # Same water exclusion as load_elevation.py: sample point DEM <= 0 is not a road elevation.
+        valid &= vals>0
+        rel=vals-med
+    per=defaultdict(list)
+    for gid,value,ok in zip(gids,rel,valid):
+        if ok: per[int(gid)].append(float(value))
+    return {gid:min(v) for gid,v in per.items() if v}
+
+
+def load_network(conn, window_m, rel_source="segments", dem_path=RASTER_DEM):
+    rel = compute_rel_m(conn, window_m) if rel_source=="segments" else compute_raster_rel(conn,window_m,dem_path)
+    network_values={m:[] for m in METRICS}
     with conn.cursor() as cur:
         cur.execute("""SELECT w.gid, w.name, COALESCE(w.length_m,ST_Length(w.the_geom::geography)),
-                             COALESCE(c.tag_value,'unknown'), s.dem_m, s.hand_m
+                             COALESCE(c.tag_value,'unknown'), s.dem_m, s.hand_m, ST_AsGeoJSON(w.the_geom), w.source, w.target
                       FROM ways w JOIN segment_station s ON s.segment_id=w.gid
-                      LEFT JOIN configuration c ON c.tag_id=w.tag_id AND c.tag_key='highway'
-                      WHERE w.name IS NOT NULL""")
+                      LEFT JOIN configuration c ON c.tag_id=w.tag_id AND c.tag_key='highway'""")
         rows = cur.fetchall()
     roads = defaultdict(list)
-    for gid, name, length, highway, dem, hand in rows:
+    for gid, name, length, highway, dem, hand, geometry, source, target in rows:
+        for metric,value in (("dem_m",dem),("hand_m",hand),("rel_m",rel.get(gid))):
+            if value is not None:network_values[metric].append(float(value))
         norm = normalize_name(name)
         if not norm:
             continue
         roads[norm].append({"gid":gid,"name":name,"norm":norm,"length_m":float(length or 0),
-                            "highway":str(highway),"dem_m":dem,"hand_m":hand,"rel_m":rel.get(gid)})
-    return roads
+                            "highway":str(highway),"dem_m":dem,"hand_m":hand,"rel_m":rel.get(gid),"geometry":geometry,"source":source,"target":target})
+    return roads,network_values
 
 
 def choose_controls(roads, labels, min_segments, rng):
@@ -143,8 +248,7 @@ def choose_controls(roads, labels, min_segments, rng):
     return positives, controls
 
 
-def calc_metrics(segments_by_route, all_roads):
-    network_values={m:[s[m] for segs in all_roads.values() for s in segs if s[m] is not None] for m in METRICS}
+def calc_metrics(segments_by_route, network_values):
     thresholds={m:{q:quantile(network_values[m],q/100) for q in QS} for m in METRICS}
     return {name:summarize_route(segs,thresholds) for name,segs in segments_by_route.items()}, thresholds
 
@@ -238,10 +342,26 @@ def write_outputs(outdir, auc_rows, sweep_rows, route_rows, loco_rows):
             w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
 
 
+def write_inspection_geojson(outdir, positives, controls, labelmap):
+    features=[]
+    for role, routes in (("positive",positives),("control",controls)):
+        for name,segs in routes.items():
+            for seg in segs:
+                if not seg.get("geometry"): continue
+                features.append({"type":"Feature","geometry":json.loads(seg["geometry"]),"properties":{
+                    "role":role,"street":(labelmap.get(name,{}) or {}).get("name",name),
+                    "segment_id":seg["gid"],"rel_m":seg.get("rel_m"),"dem_m":seg.get("dem_m"),"hand_m":seg.get("hand_m")}})
+    os.makedirs(outdir,exist_ok=True)
+    with open(os.path.join(outdir,"inspection_routes.geojson"),"w",encoding="utf-8") as f:
+        json.dump({"type":"FeatureCollection","features":features},f,ensure_ascii=False)
+
+
 def main(argv=None):
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--labels',default='data/flood_points.csv');ap.add_argument('--mechanism',choices=['all','mưa','triều','chưa rõ'],default='all')
     ap.add_argument('--min-segments',type=int,default=3);ap.add_argument('--window-m',type=int,default=500)
+    ap.add_argument('--rel-source',choices=['segments','raster'],default='segments')
+    ap.add_argument('--dem',default=RASTER_DEM)
     ap.add_argument('--seed',type=int,default=42);ap.add_argument('--permutations',type=int,default=2000);ap.add_argument('--bootstrap',type=int,default=2000)
     ap.add_argument('--out',default='/workspace-scratch/risk_validation')
     args=ap.parse_args(argv);rng=random.Random(args.seed)
@@ -249,7 +369,7 @@ def main(argv=None):
         labels=read_labels(args.labels,args.mechanism)
         clusters={x['cluster'] for x in labels}
         print(f"Nhãn cấp tuyến yếu, không có vị trí/ngày ngập; kết quả chỉ mang tính định hướng; {len(labels)} tuyến dương thuộc {len(clusters)} cụm.")
-        with get_connection() as conn: roads=load_network(conn,args.window_m)
+        with get_connection() as conn: roads,network_values=load_network(conn,args.window_m,args.rel_source,args.dem)
         for label in labels:
             observed=roads.get(label['norm'],[])
             if not observed:
@@ -261,12 +381,14 @@ def main(argv=None):
             xs=[];ys=[]
             # Representative coordinates are intentionally not used for validation.
             # Dispersion is assessed from OSM segment centroids only.
-        for suspicious in ('tinh lo 43','thao dien'):
-            if suspicious in roads:
-                print(f"WARNING: OSM name '{suspicious}' may aggregate disconnected street pieces; inspect geometry/components before interpreting route-level statistics.")
+        for label in labels:
+            segs=roads.get(label['norm'],[])
+            ncomp=count_components(segs)
+            if ncomp>1:
+                print(f"WARNING: OSM name '{label['name']}' aggregates {ncomp} disconnected components; inspect route-level statistics.")
         positives,controls,labelmap=build_route_sets(roads,labels,args.min_segments,rng)
         if len(controls)<2: raise ValueError(f"Only {len(controls)} matched control streets; need >=2")
-        pos_scores, thresholds=calc_metrics({**{f'p:{k}':v for k,v in positives.items()},**{f'n:{k}':v for k,v in controls.items()}},roads)
+        pos_scores, thresholds=calc_metrics({**{f'p:{k}':v for k,v in positives.items()},**{f'n:{k}':v for k,v in controls.items()}},network_values)
         pos={k[2:]:v for k,v in pos_scores.items() if k.startswith('p:')};neg={k[2:]:v for k,v in pos_scores.items() if k.startswith('n:')}
         for name,r in pos.items():
             label=labelmap.get(name)
@@ -280,7 +402,7 @@ def main(argv=None):
             auc_rows.append({"metric":metric,"auc":round(evaluate(pos,neg,metric),4),"ci95_low":round(ci[0],4),"ci95_high":round(ci[1],4),"permutation_p":round(pval,4),"n_positive":len(pos),"n_control":len(neg),"clusters":len(clusters),"window_m":args.window_m})
             for row in sweep(pos,neg,metric):sweep_rows.append({"metric":metric,**row,"window_m":args.window_m})
         for role,group in (("positive",pos),("control",neg)):
-            for name,r in group.items():route_rows.append({"role":role,"street":name,"cluster":r.get('cluster',''),"n_segments":r['n_segments'],"length_m":r['length_m'],"highway":r['highway'],**{k:v for k,v in r.items() if any(k.startswith(m+'_') for m in METRICS)}})
+            for name,r in group.items():route_rows.append({"role":role,"street":name,"cluster":r.get('cluster',''),"n_segments":r['n_segments'],"n_components":r['n_components'],"length_m":r['length_m'],"highway":r['highway'],**{k:v for k,v in r.items() if any(k.startswith(m+'_') for m in METRICS)}})
         loco=[]
         for cluster in sorted(clusters):
             train={k:v for k,v in pos.items() if v.get('cluster')!=cluster};test={k:v for k,v in pos.items() if v.get('cluster')==cluster}
@@ -294,8 +416,12 @@ def main(argv=None):
                     tpr=sum(r[key]>=.30 for r in test_valid)/len(test_valid);fpr=sum(r[key]>=.30 for r in neg_valid)/len(neg_valid)
                     loco.append({"held_cluster":cluster,"metric":metric,"q_selected":best['q'],"heldout_tpr":tpr,"control_fpr":fpr,"heldout_tss":tpr-fpr})
         write_outputs(args.out,auc_rows,sweep_rows,route_rows,loco)
+        write_inspection_geojson(args.out,positives,controls,labelmap)
         print("WARNING: controls are matched named streets without flood-list labels, not verified dry streets; use this as exploratory discrimination only.")
-        print(f"Matched positives: {len(pos)}; matched controls: {len(neg)}; min segments/street: {args.min_segments}; rel window: {args.window_m} m")
+        print(f"Matched positives: {len(pos)}; matched controls: {len(neg)}; min segments/street: {args.min_segments}; rel source/window: {args.rel_source}/{args.window_m} m")
+        print("AUC statistic: negative route-level 25th percentile of per-segment values (lower indicator = riskier).")
+        print("Controls: " + ", ".join(f"{k} ({v['n_segments']} segments)" for k,v in neg.items()))
+        print("Local rolling/chunk summaries trace connected OSM source/target chains; branches are followed by lowest gid first, and segment lengths are kept whole at the ~1 km boundaries.")
         print("metric   AUC      95% cluster CI      permutation p")
         for r in auc_rows:print(f"{r['metric']:<8} {r['auc']:.3f}    [{r['ci95_low']:.3f}, {r['ci95_high']:.3f}]       {r['permutation_p']:.4f}")
         for mech in ('mưa','triều'):

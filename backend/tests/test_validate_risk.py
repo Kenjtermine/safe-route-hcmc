@@ -28,6 +28,16 @@ def test_auc_known_order_and_ties():
     assert auc([1], [1]) == 0.5
 
 
+@pytest.mark.parametrize("metric", ["dem_m", "hand_m", "rel_m"])
+def test_low_values_are_riskier_for_all_terrain_metrics(metric):
+    # Positive streets have lower indicator values; scoring negated values must yield AUC=1.
+    positives = [{f"{metric}_q25": 1.0}, {f"{metric}_q25": 2.0}]
+    controls = [{f"{metric}_q25": 8.0}, {f"{metric}_q25": 9.0}]
+    from scripts.validate_risk import auc
+    assert auc([-r[f"{metric}_q25"] for r in positives],
+               [-r[f"{metric}_q25"] for r in controls]) == 1.0
+
+
 def test_cluster_bootstrap_is_repeatable_with_seed():
     pos = {"a": {"cluster": "c1", "dem_m_q25": 1}, "b": {"cluster": "c2", "dem_m_q25": 2}}
     neg = {"x": {"dem_m_q25": 4}, "y": {"dem_m_q25": 5}}
