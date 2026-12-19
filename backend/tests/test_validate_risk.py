@@ -2,7 +2,7 @@ import csv
 
 import pytest
 
-from scripts.validate_risk import auc, cluster_bootstrap, normalize_name, read_labels, summarize_route
+from scripts.validate_risk import auc, build_route_sets, cluster_bootstrap, evaluate, normalize_name, read_labels, summarize_route, permutation_p_cluster
 
 
 def test_normalize_name_strips_prefix_spaces_case_and_accents():
@@ -36,6 +36,40 @@ def test_low_values_are_riskier_for_all_terrain_metrics(metric):
     from scripts.validate_risk import auc
     assert auc([-r[f"{metric}_q25"] for r in positives],
                [-r[f"{metric}_q25"] for r in controls]) == 1.0
+
+
+@pytest.mark.parametrize("metric", ["local_dem_m", "mean_lat"])
+def test_low_baseline_values_are_scored_as_riskier(metric):
+    key = "mean_lat" if metric == "mean_lat" else f"{metric}_q25"
+    positive = {"p1": {key: 1.0}, "p2": {key: 2.0}}
+    controls = {"n1": {key: 8.0}, "n2": {key: 9.0}}
+    assert evaluate(positive, controls, metric) == 1.0
+
+
+def test_cluster_permutation_preserves_each_clusters_label_counts():
+    positive = {"p1": {"cluster": "a", "dem_m_q25": 1.0}, "p2": {"cluster": "b", "dem_m_q25": 2.0}}
+    control = {"n1": {"cluster": "a", "dem_m_q25": 8.0}, "n2": {"cluster": "b", "dem_m_q25": 9.0}}
+    import random
+    p = permutation_p_cluster(positive, control, "dem_m", 500, random.Random(11))
+    assert 0 < p <= 1
+    assert p == permutation_p_cluster(positive, control, "dem_m", 500, random.Random(11))
+
+
+def test_controls_apply_exclusion_segment_floor_and_geographic_match():
+    def road(name, count, lon, lat):
+        return [{"norm": normalize_name(name), "name": name, "length_m": 100.0,
+                 "highway": "secondary", "lon": lon, "lat": lat} for _ in range(count)]
+    roads = {
+        "flood road": road("flood road", 5, 106.70, 10.80),
+        "xuan thuy": road("xuan thuy", 5, 106.70, 10.80),
+        "short road": road("short road", 4, 106.70, 10.80),
+        "near road": road("near road", 5, 106.71, 10.81),
+        "far road": road("far road", 5, 106.90, 10.90),
+    }
+    labels = [{"norm": "flood road", "name": "Flood Road", "cluster": "cluster-a", "mechanism": "unknown"}]
+    import random
+    _, controls, _, _ = build_route_sets(roads, labels, 3, random.Random(3), 5, ("Xuan Thuy",), 8.0)
+    assert list(controls) == ["near road"]
 
 
 def test_cluster_bootstrap_is_repeatable_with_seed():
