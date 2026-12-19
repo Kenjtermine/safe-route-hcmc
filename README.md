@@ -138,7 +138,7 @@ Bước 2 tạo `segment_station` với `elevation_m` = 1.5 (giá trị tạm), 
 
 Cần 2 file trong `data/dem/` (không nằm trong git, lấy qua Drive của nhóm). Thư mục này được mount chỉ đọc vào backend tại `/data/dem`.
 
-- `Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif`
+- `Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif`, tải file thay thế tại `https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N10_00_E106_00_DEM/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif`
 - `Copernicus_DSM_COG_10_N10_00_E106_00_HAND.tif`, tải tại `https://glo-30-hand.s3.us-west-2.amazonaws.com/v1/2021/Copernicus_DSM_COG_10_N10_00_E106_00_HAND.tif`
 
 ```bash
