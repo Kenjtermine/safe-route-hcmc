@@ -1,0 +1,11 @@
+name,rep_lon,rep_lat,osm_name,n_ways,total_length_m,label_level,mechanism,source_id,source_url,source_date,event_date,cluster,group
+Nguyễn Văn Hưởng,106.7309586,10.8109420,Nguyễn Văn Hưởng,63,4068.1,street,triều,user_list_mechanism_team_hypothesis_report_1.1.2,,,,thao_dien,
+Quốc Hương,106.7310920,10.8065966,Quốc Hương,26,1303.3,street,triều,user_list_mechanism_team_hypothesis_report_1.1.2,,,,thao_dien,
+Thảo Điền,106.7342532,10.8072201,Thảo Điền,22,1099.1,street,triều,user_list_mechanism_team_hypothesis_report_1.1.2,,,,thao_dien,
+Lê Thị Hoa,106.7442873,10.8800150,Đường Lê Thị Hoa,48,2392.0,street,chưa rõ,user_flood_road_list,,,,le_thi_hoa,
+Tỉnh lộ 43,106.7289543,10.8836163,Tỉnh lộ 43,39,2428.3,street,chưa rõ,user_flood_road_list,,,,tinh_lo_43,
+Dương Văn Cam,106.7515508,10.8512635,Dương Văn Cam,10,445.3,street,mưa,user_list_mechanism_team_hypothesis_report_1.1.2,,,,cho_thu_duc,
+Kha Vạn Cân,106.7172234,10.8276242,Kha Vạn Cân,156,8029.3,street,chưa rõ,user_flood_road_list,,,,kha_van_can,
+Tâm Tâm Xã,106.7525840,10.8500952,Đường Tâm Tâm Xã,4,121.4,street,mưa,user_list_mechanism_team_hypothesis_report_1.1.2,,,,cho_thu_duc,
+Tô Ngọc Vân,106.7380233,10.8671091,Tô Ngọc Vân,90,3590.2,street,chưa rõ,user_flood_road_list,,,,to_ngoc_van,
+Đặng Thị Rành,106.7533041,10.8507822,Đặng Thị Rành,4,150.9,street,mưa,user_list_mechanism_team_hypothesis_report_1.1.2,,,,cho_thu_duc,
