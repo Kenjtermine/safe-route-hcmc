@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.api.schemas import RouteOption, RouteRequest, RouteResponse
 from app.routing.service import (BETA_SAFEST, NoRouteError, OutOfAreaError,
-                                 find_routes, risk_geojson)
+                                 find_routes, recommend_unless_unknown, risk_geojson)
 from app.explain.engine import explain_pair
 
 router = APIRouter(prefix="/api", tags=["routing"])
@@ -39,8 +39,8 @@ def post_route(req: RouteRequest):
     f_text, s_text = ex["fastest"], ex["safest"]
     safest_better = ex.get("safest_better", False)
     return RouteResponse(
-        fastest=RouteOption(**fastest, explanation=f_text, recommended=not safest_better),
-        safest=RouteOption(**safest, explanation=s_text, recommended=safest_better),
+        fastest=RouteOption(**fastest, explanation=f_text, recommended=recommend_unless_unknown(not safest_better, fastest["unknown_km"])),
+        safest=RouteOption(**safest, explanation=s_text, recommended=recommend_unless_unknown(safest_better, safest["unknown_km"])),
         as_of=as_of,
     )
 
