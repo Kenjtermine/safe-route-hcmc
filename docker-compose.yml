@@ -43,6 +43,8 @@ services:
       # Mount mã nguồn để --reload nhận thay đổi ngay
       - ./backend:/code
       - ./scripts:/code/scripts
+      # DEM Copernicus GLO-30 cho scripts/load_elevation.py
+      - ./data/dem:/data/dem:ro
     depends_on:
       db:
         condition: service_healthy

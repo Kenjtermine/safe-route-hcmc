@@ -27,7 +27,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable
 
-from app.explain.engine import RISKY_PROB, explain_pair   # RISKY_PROB: một nguồn duy nhất
+try:  # backend container puts /code/backend on PYTHONPATH
+    from app.explain.engine import RISKY_PROB, explain_pair
+except ModuleNotFoundError:  # repository-root invocation
+    from backend.app.explain.engine import RISKY_PROB, explain_pair
 
 logger = logging.getLogger(__name__)
 
@@ -220,11 +223,19 @@ def load_risk_map(conn, thoi_diem: datetime) -> dict:
 
 
 def ablation_configs() -> dict:
-    """Các biến thể để so sánh: có/không sàn báo động, decay mean/min."""
+    """Baseline, bump-only, and tide-off variants for the configured tide adjustment."""
     from app.risk.compute import ComputeConfig
-    return {"base": ComputeConfig(),
-            "alert_floor_on": ComputeConfig(use_alert_floor=True),
-            "decay_min": ComputeConfig(decay_mode="min")}
+    from app.risk.logic import load_risk_config
+    import copy
+    base = load_risk_config()
+    bump_only = copy.deepcopy(base)
+    bump_only["tide_adjustment"]["floor_enabled"] = False
+    tide_off = copy.deepcopy(base)
+    tide_off["tide_adjustment"]["bump_enabled"] = False
+    tide_off["tide_adjustment"]["floor_enabled"] = False
+    return {"base": ComputeConfig(risk_rules=base),
+            "bump_only": ComputeConfig(risk_rules=bump_only),
+            "tide_off": ComputeConfig(risk_rules=tide_off)}
 
 
 def replay_risks(conn, times, cfg) -> None:
