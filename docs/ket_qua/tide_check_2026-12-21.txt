@@ -1,0 +1,24 @@
+# Kết quả scripts/tide_check.py
+# Ngày chạy: 2026-12-21 05:19:51 +0700
+# Commit: 244b9ed (nhánh fix/gvhd-review), scripts/tide_check.py không đổi so với e4d60b2
+# Số đoạn trong ways: 25158
+# Lệnh: docker compose exec backend python -m scripts.tide_check
+# Script không ghi DB (chỉ gọi load_inputs + compute_segment_risks).
+# ----------------------------------------------------------------
+Tide check, as-of 2022-10-24 22:10; không ghi DB.
+Segments: 25158; có cả hand_m và dem_m: 25154
+Tỷ lệ chịu ảnh hưởng triều theo ngưỡng (hand × dem):
+max_hand_m | dem≤2m | dem≤3m | dem≤4m | dem≤5m
+      0.00 |  0.93% (234) |  6.94% (1745) | 15.04% (3783) | 16.73% (4209)
+      0.25 |  0.97% (245) |  7.77% (1955) | 18.70% (4705) | 21.66% (5449)
+      0.50 |  1.00% (252) |  8.32% (2094) | 21.29% (5357) | 25.98% (6535)
+Số ngày / station-day theo muc_bao_dong:
+  BĐ0: 9455 ngày; 18706 station-day
+  BĐ1: 699 ngày; 1116 station-day
+  BĐ2: 304 ngày; 469 station-day
+  BĐ3: 106 ngày; 162 station-day
+Risk tại mốc kiểm tra:
+tắt triều: computed=25158, skipped_station=0, skipped_rain=0, >0.7=19.53% (4913), >0.3=28.89% (7268)
+chỉ bump: computed=25158, skipped_station=0, skipped_rain=0, >0.7=21.38% (5379), >0.3=30.28% (7617)
+bump + sàn: computed=25158, skipped_station=0, skipped_rain=0, >0.7=21.38% (5379), >0.3=30.28% (7617)
+Cấu hình hiện tại phơi nhiễm 6.94%, dưới mục tiêu khoảng 10%.
