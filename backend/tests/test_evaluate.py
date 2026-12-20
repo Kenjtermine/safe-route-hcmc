@@ -64,6 +64,18 @@ def test_risk_map_loaded_once_per_time():
     assert len(calls) == 1
 
 
+def test_risk_floor_for_cost_is_forwarded_to_route_adapter():
+    seen = {}
+
+    def configurable_routes(od, t, beta, risk_floor_for_cost):
+        seen.update(beta=beta, floor=risk_floor_for_cost)
+        return FAST, SAFE
+
+    rows = evaluate_scenarios({1: [T0]}, [ODS[0]], configurable_routes,
+                              lambda t: RISK, beta=5.0, risk_floor_for_cost=0.2)
+    assert rows and seen == {"beta": 5.0, "floor": 0.2}
+
+
 def test_classify_conditions():
     assert classify_conditions(0.0, 0) == 1
     assert classify_conditions(60.0, 0) == 2
