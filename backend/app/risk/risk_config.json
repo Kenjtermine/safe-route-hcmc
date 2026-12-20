@@ -12,14 +12,14 @@
     "moderate": [0.05, 0.30, 0.60],
     "deep": [0.10, 0.50, 0.90]
   },
-  "hand_alert_floor": {
-    "enabled": false,
-    "max_hand_m": 0.5,
-    "by_alert_and_rain_class": [
-      [0.0, 0.0, 0.0],
-      [0.2, 0.4, 0.6],
-      [0.4, 0.6, 0.8],
-      [0.6, 0.8, 1.0]
-    ]
+  "tide_adjustment": {
+    "bump_enabled": true,
+    "floor_enabled": true,
+    "exposure": {"max_hand_m": 0.0, "max_dem_m": 3.0},
+    "bump_rules": [
+      {"alert": 3, "min_rain_class": 0},
+      {"alert": 2, "min_rain_class": 1}
+    ],
+    "floor_by_alert": [0.0, 0.0, 0.20, 0.50]
   }
 }

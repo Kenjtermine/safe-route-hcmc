@@ -223,13 +223,19 @@ def load_risk_map(conn, thoi_diem: datetime) -> dict:
 
 
 def ablation_configs() -> dict:
-    """Baseline and optional HAND-gated alert floor from the risk configuration."""
+    """Baseline, bump-only, and tide-off variants for the configured tide adjustment."""
     from app.risk.compute import ComputeConfig
     from app.risk.logic import load_risk_config
-    rules = load_risk_config()
-    rules["hand_alert_floor"]["enabled"] = True
-    return {"base": ComputeConfig(),
-            "hand_alert_floor_on": ComputeConfig(risk_rules=rules)}
+    import copy
+    base = load_risk_config()
+    bump_only = copy.deepcopy(base)
+    bump_only["tide_adjustment"]["floor_enabled"] = False
+    tide_off = copy.deepcopy(base)
+    tide_off["tide_adjustment"]["bump_enabled"] = False
+    tide_off["tide_adjustment"]["floor_enabled"] = False
+    return {"base": ComputeConfig(risk_rules=base),
+            "bump_only": ComputeConfig(risk_rules=bump_only),
+            "tide_off": ComputeConfig(risk_rules=tide_off)}
 
 
 def replay_risks(conn, times, cfg) -> None:

@@ -11,8 +11,8 @@ from app.risk.logic import load_risk_config
 T = datetime(2023, 10, 15, 12, 0)
 
 
-def seg(sid=1, rel=-2.0, hand=0.2, rd=1000.0, rs="R1", ts="T1"):
-    return SegmentInfo(sid, rel, hand, rs, rd, ts, 1000.0)
+def seg(sid=1, rel=-2.0, hand=0.0, dem=2.0, rd=1000.0, rs="R1", ts="T1"):
+    return SegmentInfo(sid, rel, hand, dem, rs, rd, ts, 1000.0)
 
 
 def tide(alert=0, day=None, suspect=False):
@@ -52,14 +52,27 @@ def test_null_rel_m_is_normal_and_counted():
     assert stats.rel_m_null_as_normal == 1
 
 
-def test_hand_alert_floor_is_off_by_default_and_can_be_enabled_in_config():
-    segment = seg(rel=0.0, hand=0.2)
-    off, _ = risk_of([segment], rain(0), tide(alert=3))
+def test_tide_adjustment_is_off_when_both_switches_are_disabled():
+    segment = seg(rel=0.0, hand=0.0, dem=2.0)
     rules = load_risk_config()
-    rules["hand_alert_floor"]["enabled"] = True
-    on, _ = risk_of([segment], rain(0), tide(alert=3), ComputeConfig(risk_rules=rules))
+    rules["tide_adjustment"]["bump_enabled"] = False
+    rules["tide_adjustment"]["floor_enabled"] = False
+    off, _ = risk_of([segment], rain(0), tide(alert=3), ComputeConfig(risk_rules=rules))
+    on, _ = risk_of([segment], rain(0), tide(alert=3))
     assert off[0][2] == 0.0
-    assert on[0][2] == pytest.approx(0.6)
+    assert on[0][2] == pytest.approx(0.5)
+
+
+def test_tide_alert_3_dry_weather_only_changes_exposed_segments():
+    rules = load_risk_config()
+    rules["tide_adjustment"]["floor_enabled"] = False
+    segments = [seg(1, rel=0.0, hand=0.0, dem=2.0),
+                seg(2, rel=0.0, hand=0.1, dem=2.0),
+                seg(3, rel=0.0, hand=0.0, dem=3.1),
+                seg(4, rel=0.0, hand=None, dem=2.0),
+                seg(5, rel=0.0, hand=0.0, dem=None)]
+    rows, _ = risk_of(segments, rain(0), tide(alert=3), ComputeConfig(risk_rules=rules))
+    assert [row[2] for row in rows] == [0.05, 0.0, 0.0, 0.0, 0.0]
 
 
 def test_no_rain_records_in_recent_window_means_zero_not_previous_event():

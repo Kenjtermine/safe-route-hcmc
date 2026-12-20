@@ -30,6 +30,7 @@ class SegmentInfo:
     segment_id: int
     rel_m: float | None
     hand_m: float | None
+    dem_m: float | None
     rain_station: str | None
     rain_dist_m: float | None
     tide_station: str | None = None
@@ -114,9 +115,10 @@ def compute_segment_risks(segments, rain_series, tide_series, thoi_diem,
         station: effective_rain(series, thoi_diem, cfg, rain_ranges.get(station))
         for station, series in rain_series.items()
     }
-    use_hand_floor = bool(cfg.risk_rules["hand_alert_floor"]["enabled"])
+    tide_cfg = cfg.risk_rules["tide_adjustment"]
+    use_tide = bool(tide_cfg["bump_enabled"] or tide_cfg["floor_enabled"])
     tide_by_station = ({station: latest_tide(series, thoi_diem, cfg)
-                        for station, series in tide_series.items()} if use_hand_floor else {})
+                        for station, series in tide_series.items()} if use_tide else {})
 
     rows = []
     for seg in segments:
@@ -134,9 +136,13 @@ def compute_segment_risks(segments, rain_series, tide_series, thoi_diem,
             stats.stale_segments += 1
 
         alert = 0
-        if (use_hand_floor and seg.hand_m is not None and
-                seg.hand_m <= cfg.risk_rules["hand_alert_floor"]["max_hand_m"] and
-                seg.tide_station is not None):
+        exposure = tide_cfg["exposure"]
+        tide_exposed = (
+            seg.hand_m is not None and seg.dem_m is not None
+            and seg.hand_m <= exposure["max_hand_m"]
+            and seg.dem_m <= exposure["max_dem_m"]
+        )
+        if use_tide and tide_exposed and seg.tide_station is not None:
             tide = tide_by_station.get(seg.tide_station)
             if tide is not None:
                 reading, tide_stale = tide
@@ -145,7 +151,8 @@ def compute_segment_risks(segments, rain_series, tide_series, thoi_diem,
                     stats.stale_segments += 1
 
         probability = flood_probability(
-            seg.rel_m, rain_mm, alert=alert, hand_m=seg.hand_m, config=cfg.risk_rules)
+            seg.rel_m, rain_mm, alert=alert, config=cfg.risk_rules,
+            tide_exposed=use_tide and tide_exposed)
         probability *= decay_factor(seg.rain_dist_m)
         rows.append((seg.segment_id, thoi_diem, round(min(max(probability, 0.0), 1.0), 4)))
         stats.computed += 1
@@ -156,7 +163,7 @@ def compute_segment_risks(segments, rain_series, tide_series, thoi_diem,
 
 
 SQL_SEGMENTS = """
-SELECT segment_id, rel_m, hand_m, tram_mua, d_mua_m, tram_trieu, d_trieu_m
+SELECT segment_id, rel_m, hand_m, dem_m, tram_mua, d_mua_m, tram_trieu, d_trieu_m
 FROM segment_station
 """
 SQL_RAIN_RANGE = """SELECT tram, min(ts), max(ts) FROM rain_10min
@@ -187,7 +194,8 @@ def load_inputs(conn, thoi_diem: datetime, cfg: ComputeConfig):
     rain_series = {station: list(readings.values()) for station, readings in rain.items()}
 
     tide_series: dict[str, list[TideReading]] = {}
-    if cfg.risk_rules["hand_alert_floor"]["enabled"]:
+    tide_cfg = cfg.risk_rules["tide_adjustment"]
+    if tide_cfg["bump_enabled"] or tide_cfg["floor_enabled"]:
         since = thoi_diem.date() - timedelta(days=cfg.tide_lookback_days)
         for station, day, peak, trough, level, suspect in _fetch(
                 conn, SQL_TIDE, (thoi_diem.date(), since)):
