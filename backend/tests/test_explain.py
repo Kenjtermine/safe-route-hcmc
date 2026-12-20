@@ -66,7 +66,7 @@ def test_branch_b_sentence():
 
 def test_branch_i_sentence_mentions_max_risk_only():
     s = explain(r(10, 3, 0, 0.6), r(13, 3.5, 0, 0.3))
-    assert "60%" in s and "30%" in s and "tránh hoàn toàn" not in s
+    assert "0,60" in s and "0,30" in s and "tránh hoàn toàn" not in s
 
 
 def test_branch_i_equal_time_omits_time_phrase():
@@ -76,7 +76,7 @@ def test_branch_i_equal_time_omits_time_phrase():
 
 def test_branch_j_sentence_states_both_sides():
     s = explain(r(10, 3, 1.2, 0.75), r(16, 5, 0.4, 0.95))
-    assert "1,2 km xuống 0,4 km" in s and "75% lên 95%" in s
+    assert "1,2 km xuống 0,4 km" in s and "0,75 lên 0,95" in s
 
 
 def test_explain_pair_has_both_sentences():
