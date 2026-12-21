@@ -3,3 +3,5 @@
 rasterio
 numpy
 scipy
+networkx
+matplotlib

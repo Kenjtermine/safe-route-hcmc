@@ -96,21 +96,42 @@ def _snap(cur, point: LngLat, label: str) -> int:
     return row["id"]
 
 
-def _edges_sql(conn, beta: float, t: datetime | None) -> str:
+def _validate_risk_floor_for_cost(risk_floor_for_cost: float) -> float:
+    value = float(risk_floor_for_cost)
+    if not 0.0 <= value <= 1.0:
+        raise ValueError("risk_floor_for_cost must be in [0, 1]")
+    return value
+
+
+def effective_risk_for_cost(risk: float | None, risk_floor_for_cost: float = 0.0) -> float:
+    """Risk component used by routing: max(0, r - r0); r thiếu (None) lấy R_UNKNOWN."""
+    floor = _validate_risk_floor_for_cost(risk_floor_for_cost)
+    r = R_UNKNOWN if risk is None else float(risk)
+    return max(0.0, r - floor)
+
+
+def _edges_sql(conn, beta: float, t: datetime | None,
+               risk_floor_for_cost: float = 0.0) -> str:
+    floor = _validate_risk_floor_for_cost(risk_floor_for_cost)
+    # Đoạn thiếu rủi ro (r.risk NULL) lấy R_UNKNOWN, kể cả khi có r0
+    ru = sql.Literal(float(R_UNKNOWN))
+    risk_cost = (sql.SQL("COALESCE(r.risk, {})").format(ru) if floor == 0.0 else
+                 sql.SQL("GREATEST(0.0, COALESCE(r.risk, {}) - {})").format(ru, sql.Literal(floor)))
     q = sql.SQL("""
         SELECT w.gid AS id, w.source, w.target,
-               ({tf}) * (1 + {b} * COALESCE(r.risk, {ru})) AS cost,
-               ({tr}) * (1 + {b} * COALESCE(r.risk, {ru})) AS reverse_cost,
+               ({tf}) * (1 + {b} * {risk}) AS cost,
+               ({tr}) * (1 + {b} * {risk}) AS reverse_cost,
                w.x1, w.y1, w.x2, w.y2
         FROM ways w
         LEFT JOIN road_segment_risk r ON r.segment_id = w.gid AND r.thoi_diem = {t}
-    """).format(b=sql.Literal(float(beta)), t=sql.Literal(t), ru=sql.Literal(float(R_UNKNOWN)),
+    """).format(b=sql.Literal(float(beta)), t=sql.Literal(t), risk=risk_cost,
                 tf=sql.SQL(T_FWD), tr=sql.SQL(T_REV))
     return q.as_string(conn)
 
 
-def _path_rows(conn, cur, src: int, dst: int, beta: float, t: datetime | None) -> list[dict]:
-    cur.execute(PATH_SQL, (_edges_sql(conn, beta, t), src, dst, t))
+def _path_rows(conn, cur, src: int, dst: int, beta: float, t: datetime | None,
+               risk_floor_for_cost: float = 0.0) -> list[dict]:
+    cur.execute(PATH_SQL, (_edges_sql(conn, beta, t, risk_floor_for_cost), src, dst, t))
     return cur.fetchall()
 
 
@@ -153,7 +174,7 @@ def _summarize(kind: str, rows: list[dict]) -> dict:
 
 
 def find_routes(origin: LngLat, destination: LngLat, beta: float = BETA_SAFEST,
-                at: datetime | None = None):
+                at: datetime | None = None, risk_floor_for_cost: float = 0.0):
     """Trả (fastest, safest, as_of). at=None: dùng thời điểm rủi ro mới nhất."""
     with get_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         t = at or latest_time(cur)
@@ -163,26 +184,65 @@ def find_routes(origin: LngLat, destination: LngLat, beta: float = BETA_SAFEST,
             raise NoRouteError("Điểm đi và điểm đến trùng nhau.")
         out = {}
         for kind, b in (("fastest", 0.0), ("safest", beta)):
-            out[kind] = _summarize(kind, _path_rows(conn, cur, src, dst, b, t))
+            out[kind] = _summarize(kind, _path_rows(
+                conn, cur, src, dst, b, t, risk_floor_for_cost))
     return out["fastest"], out["safest"], t
 
 
-def route_segments(origin: LngLat, destination: LngLat, beta: float = BETA_SAFEST,
-                   at: datetime | None = None):
-    """Trả (fastest, safest): mỗi tuyến là list (segment_id, length_m, time_s). Dùng cho scripts/evaluate."""
-    with get_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+def route_for_beta_with_connection(conn, origin: LngLat, destination: LngLat,
+                                   beta: float, at: datetime | None = None,
+                                   risk_floor_for_cost: float = 0.0):
+    """Return one route while reusing a caller-owned connection."""
+    _validate_risk_floor_for_cost(risk_floor_for_cost)
+    with conn.cursor(row_factory=dict_row) as cur:
         t = at or latest_time(cur)
         src = _snap(cur, origin, "Điểm xuất phát")
         dst = _snap(cur, destination, "Điểm đến")
         if src == dst:
             raise NoRouteError("Điểm đi và điểm đến trùng nhau.")
-        out = []
-        for b in (0.0, beta):
-            rows = _path_rows(conn, cur, src, dst, b, t)
-            if not rows:
-                raise NoRouteError("Không tìm được đường nối hai điểm này.")
-            out.append([(r["gid"], float(r["length_m"] or 0), float(r["time_s"] or 0)) for r in rows])
-    return out[0], out[1]
+    return route_for_nodes_with_connection(conn, src, dst, beta, t, risk_floor_for_cost)
+
+
+def snap_route_nodes_with_connection(conn, origin: LngLat, destination: LngLat,
+                                      at: datetime | None = None):
+    """Resolve an OD once for repeated cost sweeps and return (src, dst, as_of)."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        t = at or latest_time(cur)
+        src = _snap(cur, origin, "Điểm xuất phát")
+        dst = _snap(cur, destination, "Điểm đến")
+    if src == dst:
+        raise NoRouteError("Điểm đi và điểm đến trùng nhau.")
+    return src, dst, t
+
+
+def route_for_nodes_with_connection(conn, src: int, dst: int, beta: float,
+                                     at: datetime, risk_floor_for_cost: float = 0.0):
+    """Route already-snapped graph nodes at an exact risk snapshot."""
+    _validate_risk_floor_for_cost(risk_floor_for_cost)
+    with conn.cursor(row_factory=dict_row) as cur:
+        rows = _path_rows(conn, cur, src, dst, beta, at, risk_floor_for_cost)
+    if not rows:
+        raise NoRouteError("Không tìm được đường nối hai điểm này.")
+    return [(r["gid"], float(r["length_m"] or 0), float(r["time_s"] or 0)) for r in rows], at
+
+
+def route_segments_with_connection(conn, origin: LngLat, destination: LngLat,
+                                   beta: float = BETA_SAFEST,
+                                   at: datetime | None = None,
+                                   risk_floor_for_cost: float = 0.0):
+    """Return (Fastest, Safest, as_of) while reusing a caller-owned connection."""
+    fastest, t = route_for_beta_with_connection(conn, origin, destination, 0.0, at, risk_floor_for_cost)
+    safest, _ = route_for_beta_with_connection(conn, origin, destination, beta, t, risk_floor_for_cost)
+    return fastest, safest, t
+
+
+def route_segments(origin: LngLat, destination: LngLat, beta: float = BETA_SAFEST,
+                   at: datetime | None = None, risk_floor_for_cost: float = 0.0):
+    """Trả (fastest, safest), mỗi tuyến là list (segment_id, length_m, time_s)."""
+    with get_connection() as conn:
+        fastest, safest, _ = route_segments_with_connection(
+            conn, origin, destination, beta, at, risk_floor_for_cost)
+    return fastest, safest
 
 
 def risk_geojson(bbox: tuple[float, float, float, float], min_risk: float = 0.05) -> dict:

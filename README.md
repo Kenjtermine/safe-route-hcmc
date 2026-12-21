@@ -175,6 +175,33 @@ Lưu ý:
 docker compose exec db psql -U <DB_USER> -d <DB_NAME> -f /seed/seed_fake_risk.sql
 ```
 
+### Tái lập số liệu báo cáo
+
+Chạy trong container backend sau `docker compose up -d` (để có mount `data/flood_points.csv` và `./scratch` → `/workspace-scratch`) và `docker compose exec backend pip install -r scripts/requirements.txt`. Kết quả đã chạy lưu ở `docs/ket_qua/`.
+
+```bash
+# Bảng 36, 37: AUC rel_m/dem/hand + quét ngưỡng phân vị rel_m (cấu hình xác nhận, chỉ đọc DB)
+docker compose exec backend python -m scripts.validate_risk --labels data/flood_points.csv --rel-source raster --window-m 1000 --statistic p25 --seed 42 --permutations 2000 --bootstrap 2000 --out /workspace-scratch/risk_validation
+
+# AUC theo W (thăm dò, chỉ đọc DB)
+for W in 250 500 750 1500 2000; do docker compose exec backend python -m scripts.validate_risk --rel-source raster --window-m $W --out /workspace-scratch/risk_validation_W$W; done
+
+# Bảng 38: tác động hiệu chỉnh triều (không tham số, không ghi DB)
+docker compose exec backend python -m scripts.tide_check
+
+# Mục 8.4: chọn β (chỉ đọc DB, ghi CSV/PNG vào --out)
+docker compose exec backend python -m scripts.choose_beta --db --at 2022-10-24T22:10 --pairs 100 --val-frac 0.3 --seed 42 --out /workspace-scratch/beta_k3
+
+# Bảng 39: 3 kịch bản K1/K2/K3, quét β × r0 (GHI VÀO DB, xem lưu ý)
+docker compose exec backend sh -c 'python -m scripts.evaluate_pinned --dsn "$DATABASE_URL" --conditioned-pairs /workspace-scratch/beta_k3/beta_pairs.csv --seed 42 --random-pairs 100 --min-distance-km 1.5 --risk-floor-for-cost 0 0.2 --out /workspace-scratch/pinned_eval_out'
+```
+
+Lưu ý:
+
+- `validate_risk`: 10 tuyến đối chứng được chọn lúc chạy (seed 42) từ đồ thị trong CSDL, không có file cố định.
+- `choose_beta`: cặp điểm được bốc từ đồ thị trong CSDL; CSDL dựng với bản OSM tải ở thời điểm khác sẽ cho số lệch nhẹ so với báo cáo. `beta_out/` là kết quả của mô hình cũ.
+- `evaluate_pinned`: script ghi nhiều mốc snapshot vào `road_segment_risk` (K1, K2, K3 bật/tắt triều, 2 mốc kiểm chứng), chạy trên CSDL riêng. `--conditioned-pairs` là file `beta_pairs.csv` do `choose_beta` ở trên sinh ra.
+
 ### Cấu trúc thư mục
 
 ```

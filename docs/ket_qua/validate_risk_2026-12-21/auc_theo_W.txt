@@ -1,0 +1,14 @@
+# AUC theo bán kính cửa sổ W, validate_risk.py
+# Chạy: 2026-12-21 trên máy này, chế độ --rel-source raster, statistic P25, seed 42, 2000 hoán vị / 2000 bootstrap.
+# DB: 25.158 đoạn trong ways (máy Kiệt: 25.196), mốc rủi ro không dùng (chỉ địa hình).
+# Script: scripts/validate_risk.py (80858c0). W = 1000 là cấu hình xác nhận đóng băng; các W khác là thăm dò.
+# Lệnh mỗi dòng: docker compose exec backend python -m scripts.validate_risk --labels data/flood_points.csv --rel-source raster --window-m <W> --out <thư mục>
+# Chỉ đọc DB. Số dem_m / hand_m không phụ thuộc W.
+
+ W (m)  chế độ    rel_m AUC  CI 95% (bootstrap cụm) p_route   p_cụm  dem_m AUC  hand_m AUC
+   250  thăm dò       0.680  [0.422, 0.930]          0.1004  0.0525      0.630       0.610
+   500  thăm dò       0.780  [0.542, 0.969]          0.0215  0.0065      0.630       0.610
+   750  thăm dò       0.850  [0.650, 1.000]          0.0055  0.0010      0.630       0.610
+  1000  xác nhận      0.850  [0.650, 0.984]          0.0050  0.0045      0.630       0.610
+  1500  thăm dò       0.840  [0.600, 1.000]          0.0065  0.0100      0.630       0.610
+  2000  thăm dò       0.820  [0.550, 0.995]          0.0070  0.0145      0.630       0.610
