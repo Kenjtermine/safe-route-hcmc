@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable
 
-try:  # backend container puts /code/backend on PYTHONPATH
+try:  # backend container puts /code on PYTHONPATH
     from app.explain.engine import RISKY_PROB, explain_pair
 except ModuleNotFoundError:  # repository-root invocation
     from backend.app.explain.engine import RISKY_PROB, explain_pair
@@ -73,8 +73,13 @@ def route_metrics(route, risk_by_segment: dict, risky_prob: float = RISKY_PROB) 
     }
 
 
-def evaluate_pair(od, thoi_diem, scenario, get_routes, risk_by_segment) -> dict:
-    fast_route, safe_route = get_routes(od, thoi_diem)
+def evaluate_pair(od, thoi_diem, scenario, get_routes, risk_by_segment,
+                  beta: float = 20.0, risk_floor_for_cost: float = 0.0) -> dict:
+    if beta == 20.0 and risk_floor_for_cost == 0.0:
+        fast_route, safe_route = get_routes(od, thoi_diem)
+    else:
+        fast_route, safe_route = get_routes(
+            od, thoi_diem, beta=beta, risk_floor_for_cost=risk_floor_for_cost)
     fm = route_metrics(fast_route, risk_by_segment)
     sm = route_metrics(safe_route, risk_by_segment)
     ex = explain_pair(fm, sm)
@@ -87,7 +92,8 @@ def evaluate_pair(od, thoi_diem, scenario, get_routes, risk_by_segment) -> dict:
 
 
 def evaluate_scenarios(scenario_times: dict, ods, get_routes: GetRoutes,
-                       load_risk: Callable[[datetime], dict]) -> list:
+                       load_risk: Callable[[datetime], dict], beta: float = 20.0,
+                       risk_floor_for_cost: float = 0.0) -> list:
     """Chạy mọi cặp OD tại mọi thời điểm của từng kịch bản. load_risk(thoi_diem) -> {segment_id: p}."""
     rows, cache = [], {}
     for scenario, times in sorted(scenario_times.items()):
@@ -97,7 +103,8 @@ def evaluate_scenarios(scenario_times: dict, ods, get_routes: GetRoutes,
             if t not in cache:
                 cache[t] = load_risk(t)
             for od in ods:
-                rows.append(evaluate_pair(od, t, scenario, get_routes, cache[t]))
+                rows.append(evaluate_pair(od, t, scenario, get_routes, cache[t],
+                                          beta, risk_floor_for_cost))
     return rows
 
 
@@ -224,8 +231,12 @@ def load_risk_map(conn, thoi_diem: datetime) -> dict:
 
 def ablation_configs() -> dict:
     """Baseline, bump-only, and tide-off variants for the configured tide adjustment."""
-    from app.risk.compute import ComputeConfig
-    from app.risk.logic import load_risk_config
+    try:
+        from app.risk.compute import ComputeConfig
+        from app.risk.logic import load_risk_config
+    except ModuleNotFoundError:
+        from backend.app.risk.compute import ComputeConfig
+        from backend.app.risk.logic import load_risk_config
     import copy
     base = load_risk_config()
     bump_only = copy.deepcopy(base)
@@ -240,7 +251,10 @@ def ablation_configs() -> dict:
 
 def replay_risks(conn, times, cfg) -> None:
     """Chạy compute cho từng mốc thời gian lịch sử (event stream giả lập), ghi vào road_segment_risk."""
-    from app.risk.compute import run
+    try:
+        from app.risk.compute import run
+    except ModuleNotFoundError:
+        from backend.app.risk.compute import run
     for t in times:
         run(conn, t, cfg)
 
@@ -298,7 +312,12 @@ def main(argv=None) -> None:
     ap.add_argument("--out", default="eval_out")
     ap.add_argument("--per-scenario", type=int, default=3)
     ap.add_argument("--ablation", action="store_true", help="chạy thêm các biến thể cấu hình")
+    ap.add_argument("--beta", type=float, default=20.0)
+    ap.add_argument("--risk-floor-for-cost", type=float, default=0.0,
+                    help="r0 in r_eff=max(0,r-r0); default 0 preserves current routing costs")
     args = ap.parse_args(argv)
+    if not 0.0 <= args.risk_floor_for_cost <= 1.0:
+        ap.error("--risk-floor-for-cost must be in [0, 1]")
 
     try:
         import psycopg
@@ -320,7 +339,8 @@ def main(argv=None) -> None:
     summaries = {}
     for name, cfg in configs.items():
         replay_risks(conn, all_times, cfg)   # LƯU Ý: ghi đè road_segment_risk; bộ định tuyến phải đọc bản mới
-        rows = evaluate_scenarios(times, ods, get_routes, lambda t: load_risk_map(conn, t))
+        rows = evaluate_scenarios(times, ods, get_routes, lambda t: load_risk_map(conn, t),
+                                  args.beta, args.risk_floor_for_cost)
         write_rows_csv(rows, os.path.join(args.out, f"pairs_{name}.csv"))
         summaries[name] = summarize(rows)
         if refs:

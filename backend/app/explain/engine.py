@@ -47,8 +47,9 @@ def _min(x: float) -> str:
     return f"{abs(x):.0f}"
 
 
-def _pct(p: float) -> str:
-    return f"{p * 100:.0f}%"
+def _score(p: float) -> str:
+    # Điểm rủi ro trong [0, 1], 2 chữ số thập phân, dấu phẩy như _km
+    return f"{p:.2f}".replace(".", ",")
 
 
 # ---------- Kiểm tra ràng buộc đầu vào (ca X) ----------
@@ -152,8 +153,8 @@ def _safest_sentence(case: str, fastest: dict, safest: dict, d: dict) -> str:
                 "có nguy cơ ngập cao nên không cần đi vòng.")
     if case == "I":
         return (f"Cả hai tuyến đều không có đoạn nguy cơ ngập cao đáng kể. Tuyến an toàn{lp}{tp} "
-                f"để giảm mức ngập cao nhất từ {_pct(fastest['max_risk'])} "
-                f"xuống {_pct(safest['max_risk'])}.")
+                f"để giảm điểm rủi ro cao nhất từ {_score(fastest['max_risk'])} "
+                f"xuống {_score(safest['max_risk'])}.")
     if case == "B":
         return (f"Tuyến an toàn{lp}, chậm hơn {t} phút nhưng tránh hoàn toàn "
                 f"{_km(d['risky'])} km đoạn có nguy cơ ngập cao.")
@@ -167,8 +168,8 @@ def _safest_sentence(case: str, fastest: dict, safest: dict, d: dict) -> str:
         return (f"Tuyến an toàn{lp} không mất thêm thời gian, giảm đoạn có nguy cơ "
                 f"ngập cao từ {_km(fastest['risky_km'])} km xuống {_km(safest['risky_km'])} km.")
     if case == "F":
-        return (f"Tuyến an toàn vẫn đi qua đoạn có nguy cơ ngập{tp} nhưng mức ngập cao nhất "
-                f"giảm từ {_pct(fastest['max_risk'])} xuống {_pct(safest['max_risk'])}.")
+        return (f"Tuyến an toàn vẫn đi qua đoạn có nguy cơ ngập{tp} nhưng điểm rủi ro cao nhất "
+                f"giảm từ {_score(fastest['max_risk'])} xuống {_score(safest['max_risk'])}.")
     if case == "G":
         return ("Không có đường vòng nào giảm được nguy cơ ngập: "
                 "hai tuyến có mức rủi ro tương đương.")
@@ -176,12 +177,12 @@ def _safest_sentence(case: str, fastest: dict, safest: dict, d: dict) -> str:
         if d["risky"] > EPS_KM:  # giảm số km nhưng đoạn tệ nhất nặng hơn
             return (f"Tuyến an toàn{tp}, giảm đoạn có nguy cơ ngập cao từ "
                     f"{_km(fastest['risky_km'])} km xuống {_km(safest['risky_km'])} km, "
-                    f"nhưng đoạn ngập nặng nhất có mức cao hơn "
-                    f"(từ {_pct(fastest['max_risk'])} lên {_pct(safest['max_risk'])}).")
+                    f"nhưng điểm rủi ro cao nhất cao hơn "
+                    f"(từ {_score(fastest['max_risk'])} lên {_score(safest['max_risk'])}).")
         return (f"Tuyến an toàn{tp}, đi qua nhiều đoạn có nguy cơ ngập cao hơn "
                 f"(từ {_km(fastest['risky_km'])} km lên {_km(safest['risky_km'])} km), "
-                f"nhưng mức ngập cao nhất thấp hơn "
-                f"(từ {_pct(fastest['max_risk'])} xuống {_pct(safest['max_risk'])}).")
+                f"nhưng điểm rủi ro cao nhất thấp hơn "
+                f"(từ {_score(fastest['max_risk'])} xuống {_score(safest['max_risk'])}).")
     if case == "H":
         return ("Chưa thể so sánh rõ ràng hai tuyến trong điều kiện hiện tại, "
                 "bạn nên tự cân nhắc trước khi đi.")
@@ -195,16 +196,16 @@ def _fastest_sentence(case: str, fastest: dict, safest: dict, d: dict) -> str:
         return ""
     if case in ("B", "D"):
         return (f"Nhanh hơn {_min(d['time'])} phút nhưng đi qua {_km(fastest['risky_km'])} km "
-                f"đoạn có nguy cơ ngập cao (xác suất cao nhất {_pct(fastest['max_risk'])}).")
+                f"đoạn có nguy cơ ngập cao (điểm rủi ro cao nhất {_score(fastest['max_risk'])}).")
     if case in ("C", "E"):
         return (f"Cùng thời gian nhưng đi qua {_km(fastest['risky_km'])} km đoạn có "
-                f"nguy cơ ngập cao (xác suất cao nhất {_pct(fastest['max_risk'])}).")
+                f"nguy cơ ngập cao (điểm rủi ro cao nhất {_score(fastest['max_risk'])}).")
     if case in ("F", "I"):
-        return f"Mức ngập cao nhất trên tuyến này là {_pct(fastest['max_risk'])}."
+        return f"Điểm rủi ro cao nhất trên tuyến này là {_score(fastest['max_risk'])}."
     # J
     head = f"Nhanh hơn {_min(d['time'])} phút, đi" if d["time"] > EPS_TIME else "Đi"
     return (f"{head} qua {_km(fastest['risky_km'])} km đoạn có nguy cơ ngập cao, "
-            f"mức ngập cao nhất {_pct(fastest['max_risk'])}.")
+            f"điểm rủi ro cao nhất {_score(fastest['max_risk'])}.")
 
 
 # ---------- API ----------

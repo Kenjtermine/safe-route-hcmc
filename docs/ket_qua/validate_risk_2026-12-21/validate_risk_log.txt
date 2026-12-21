@@ -1,0 +1,33 @@
+# validate_risk.py, cấu hình xác nhận (Bảng 36, 37)
+# Ngày chạy: 2026-12-21 07:26:38 +0700
+# Commit: HEAD a1c3271 trên fix/after-review, đang gộp 48dc810 (chưa commit); scripts/validate_risk.py và data/flood_points.csv giống 80858c0
+# Số đoạn trong ways: 25158 (máy Kiệt: 25.196)
+# Lệnh: docker compose exec backend python -m scripts.validate_risk --labels data/flood_points.csv --rel-source raster --window-m 1000 --statistic p25 --seed 42 --permutations 2000 --bootstrap 2000 --out <thư mục>
+# Script chỉ đọc DB (rel_m raster tính trong bộ nhớ, không ghi). Thời gian chạy: 17 s, mã thoát 0.
+# Nhãn yếu cấp tuyến: 10 tuyến dương / 6 cụm; 10 tuyến đối chứng chọn lúc chạy (seed 42).
+# Ghi chú: container chưa được tạo lại nên chưa có mount data/flood_points.csv; khi chạy, file nhãn được đưa vào /tmp của container với nội dung giống hệt data/flood_points.csv ở HEAD.
+# Chỉ lưu 4 CSV (auc, threshold_sweep, route_stats, leave_cluster_out); inspection_routes.geojson không lưu.
+
+CẤU HÌNH XÁC NHẬN: rel-source=raster, W=1000 m, statistic=P25.
+Nhãn cấp tuyến yếu, không có vị trí/ngày ngập; kết quả chỉ mang tính định hướng; 10 tuyến dương thuộc 6 cụm.
+WARNING: OSM name 'Nguyễn Văn Hưởng' aggregates 2 disconnected components.
+WARNING: OSM name 'Quốc Hương' aggregates 2 disconnected components.
+WARNING: OSM name 'Kha Vạn Cân' aggregates 6 disconnected components.
+Matched positives: 10; matched controls: 10; controls min segments=5; excluded=Xuân Thủy; max cluster-center distance=8.0 km.
+Controls: song hanh (35 segments), nam hoa (33 segments), ung van khiem (14 segments), phu chau (30 segments), tam binh (71 segments), tran ngoc dien (11 segments), le van viet (122 segments), so 275 (7 segments), dai lo doc lap (17 segments), hem 340 ung van khiem (5 segments)
+AUC and both permutation tests:
+metric         stat   AUC    cluster-bootstrap 95% CI     p_route   p_cluster
+dem_m          dem_m_q25 0.630  [0.328, 0.880]          0.1654    0.1629
+hand_m         hand_m_q25 0.610  [0.320, 0.860]          0.1954    0.2004
+rel_m          rel_m_q25 0.850  [0.650, 0.984]          0.0050    0.0045
+local_dem_m    local_dem_m_q25 0.500  [0.188, 0.806]          0.5082    0.5197
+mean_lat       mean_lat 0.360  [0.028, 0.625]          0.8496    0.9830
+Frozen rel_m threshold sweep: q, network cutoff (m), network labeled share, TPR, FPR, lift, TSS
+ 5%  -4.905  0.050  0.000  0.000  0.000  0.000
+10%  -3.004  0.100  0.000  0.000  0.000  0.000
+15%  -2.189  0.150  0.000  0.000  0.000  0.000
+20%  -1.773  0.200  0.300  0.000  1.500  0.300
+25%  -1.439  0.250  0.500  0.100  5.000  0.400
+30%  -1.184  0.300  0.700  0.100  7.000  0.600
+40%  -0.769  0.400  0.900  0.500  1.800  0.400
+CSV/GeoJSON: docs/ket_qua/validate_risk_2026-12-21
