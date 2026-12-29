@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { PLACES } from '../../data/places';
+// import { PLACES } from '../../data/places';
+import { searchPlaces } from '../../data/places';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { fmtAsOf } from '../../utils/format';
 import type { Place, RouteKind, RouteOption, RouteResponse } from '../../types/api';
 
-const fold = (s: string) =>
-    s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLowerCase();
+// const fold = (s: string) =>
+//     s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLowerCase();
 
 const riskLevel = (p: number) =>
     p < 0.3 ? { key: 'low', text: 'Thấp' } : p < 0.6 ? { key: 'mid', text: 'Vừa' } : { key: 'high', text: 'Cao' };
@@ -16,7 +17,27 @@ function PlaceField({ kind, label, place, onChange }: {
     const [q, setQ] = useState(place?.label ?? '');
     const [open, setOpen] = useState(false);
     useEffect(() => setQ(place?.label ?? ''), [place]);
-    const matches = PLACES.filter((p) => fold(p.label).includes(fold(q.trim()))).slice(0, 5);
+    // const matches = PLACES.filter((p) => fold(p.label).includes(fold(q.trim()))).slice(0, 5);
+    const [matches, setMatches] = useState<Place[]>([]);
+    useEffect(() => {
+        if (!open) return;
+        const controller = new AbortController();
+        // ô đang hiện đúng địa điểm đã chọn thì gợi ý danh sách mặc định
+        const term = q === place?.label ? '' : q;
+        const timer = setTimeout(async () => {
+            try {
+                const result = await searchPlaces(term, controller.signal);
+                if (!controller.signal.aborted) setMatches(result.slice(0, 5));
+            } catch (err) {
+                if (!controller.signal.aborted) console.warn(err);
+            }
+        }, 300);
+        // gõ tiếp thì hủy lượt trước
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [q, open, place]);
 
     return (
         <div className="field">
@@ -126,6 +147,7 @@ export default function Panel(p: Props) {
     const bodyRef = useRef<HTMLDivElement>(null);
     const hasSheet = !!(p.routes || p.loading || p.error);
     const asOfText = fmtAsOf(p.asOf);
+    const [isMinimized, setIsMinimized] = useState(false);
 
     // Báo chiều cao sheet cho CSS để thanh rủi ro nằm ngay trên nó
     useEffect(() => {
@@ -137,7 +159,9 @@ export default function Panel(p: Props) {
         return () => { ro.disconnect(); root.setProperty('--sheet-h', '0px'); };
     }, [isMobile, hasSheet]);
 
-    return (
+    return isMinimized? (
+        <button type="button" className="panel-toggle panel-toggle--open" aria-label="Mở bảng tìm đường" onClick={() => setIsMinimized(false)}>☰</button>
+    ) : (
         <aside className="panel">
             <header className="panel__head">
                 <h1>SAFE ROUTE</h1>
@@ -146,6 +170,7 @@ export default function Panel(p: Props) {
                         <span className='live' />{asOfText}
                     </span>
                 )}
+                <button type="button" className="panel-toggle" aria-label="Thu gọn bảng" onClick={() => setIsMinimized(true)}>✕</button>
             </header>
 
             <div className="places">
