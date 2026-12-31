@@ -37,10 +37,12 @@ def post_route(req: RouteRequest):
     # f_text, s_text, safest_better = explain_pair(fastest, safest)
     ex = explain_pair(fastest, safest) # trả dict
     f_text, s_text = ex["fastest"], ex["safest"]
-    safest_better = ex.get("safest_better", False)
+    
+    pick = ("safest" if ex["case"] in ("B", "C", "D", "E", "F", "I")
+            else "fastest" if ex["case"] in ("A", "G") else None)
     return RouteResponse(
-        fastest=RouteOption(**fastest, explanation=f_text, recommended=recommend_unless_unknown(not safest_better, fastest["has_unknown"])),
-        safest=RouteOption(**safest, explanation=s_text, recommended=recommend_unless_unknown(safest_better, safest["has_unknown"])),
+        fastest=RouteOption(**fastest, explanation=f_text, recommended=recommend_unless_unknown(pick == "fastest", fastest["has_unknown"])),
+        safest=RouteOption(**safest, explanation=s_text, recommended=recommend_unless_unknown(pick == "safest", safest["has_unknown"])),
         as_of=as_of,
     )
 
