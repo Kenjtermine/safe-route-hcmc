@@ -39,8 +39,8 @@ def post_route(req: RouteRequest):
     f_text, s_text = ex["fastest"], ex["safest"]
     safest_better = ex.get("safest_better", False)
     return RouteResponse(
-        fastest=RouteOption(**fastest, explanation=f_text, recommended=recommend_unless_unknown(not safest_better, fastest["unknown_km"])),
-        safest=RouteOption(**safest, explanation=s_text, recommended=recommend_unless_unknown(safest_better, safest["unknown_km"])),
+        fastest=RouteOption(**fastest, explanation=f_text, recommended=recommend_unless_unknown(not safest_better, fastest["has_unknown"])),
+        safest=RouteOption(**safest, explanation=s_text, recommended=recommend_unless_unknown(safest_better, safest["has_unknown"])),
         as_of=as_of,
     )
 
