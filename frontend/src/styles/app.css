@@ -68,6 +68,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .detail__top { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 14px; }
 .badge { padding: 2px 8px; border-radius: 6px; background: var(--tint-secondary); color: var(--color-secondary); font: 700 11px var(--font-label); white-space: nowrap; }
 .row { margin: 8px 0 0; font-size: 13px; color: var(--color-neutral); }
+.row--warn { color: var(--warn); }
 .risk--low b { color: var(--color-secondary); } .risk--mid b { color: var(--warn); } .risk--high b { color: var(--danger); }
 .explain { margin: 10px 0 0; padding: 10px; border-radius: 8px; font-size: 13px; line-height: 1.5;
   background: color-mix(in srgb, var(--accent) 12%, #fff); color: var(--color-tertiary); }

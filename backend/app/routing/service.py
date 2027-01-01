@@ -78,9 +78,15 @@ def unknown_length_km(rows: Iterable[Mapping]) -> float:
     return round(sum(r["length_m"] or 0 for r in rows if r["risk"] is None) / 1000, 2)
 
 
-def recommend_unless_unknown(recommended: bool, unknown_km: float) -> bool:
-    """Tuyến đi qua đoạn chưa có dữ liệu rủi ro (unknown_km > 0) không được đề xuất; còn lại giữ nguyên."""
-    return recommended and not unknown_km > 0
+def has_unknown_segments(rows: Iterable[Mapping]) -> bool:
+    """Tuyến có đi qua đoạn unknown không. Không dùng unknown_km (đã làm tròn để hiển thị).
+    Đoạn dài đúng 0 m không tính; đoạn chưa rõ chiều dài (None) vẫn tính là unknown."""
+    return any(r["risk"] is None and r["length_m"] != 0 for r in rows)
+
+
+def recommend_unless_unknown(recommended: bool, has_unknown: bool) -> bool:
+    """Tuyến đi qua đoạn chưa có dữ liệu rủi ro không được đề xuất; còn lại giữ nguyên."""
+    return recommended and not has_unknown
 
 
 def latest_time(cur) -> datetime | None:
@@ -159,7 +165,8 @@ def _summarize(kind: str, rows: list[dict]) -> dict:
         "via": sorted(by_name, key=by_name.get, reverse=True)[:2],
         "max_risk": float(max((r["risk"] for r in known), default=0)),
         "risky_km": round(risky_km, 2), # thêm risky_km vào kết quả trả về
-        "unknown_km": unknown_length_km(rows),
+        "unknown_km": unknown_length_km(rows),  # chỉ để hiển thị
+        "has_unknown": has_unknown_segments(rows),
         # Đoạn unknown không được thêm vào đây (p = null sẽ làm vỡ RiskSegment.p: float và biểu
         # thức màu của frontend), nên cờ unknown của các phần tử hiện luôn là False.
         "risk_segments": [

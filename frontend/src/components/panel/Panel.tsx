@@ -63,7 +63,11 @@ function PlaceField({ kind, label, place, onChange }: {
 }
 
 function RouteDetail({ route }: { route: RouteOption }) {
-    const lv = riskLevel(route.max_risk);
+    // Không có đoạn rủi ro nào trong phần có dữ liệu thì chưa thể kết luận là "Thấp"
+    const lv = route.has_unknown && route.max_risk === 0
+        ? { key: 'unknown', text: 'Chưa đủ dữ liệu' } : riskLevel(route.max_risk);
+    const unknownText = route.unknown_km > 0
+        ? `${route.unknown_km.toFixed(2).replace('.', ',')} km` : 'dưới 0,01 km';
     return (
         <section className="detail" data-kind={route.kind}>
             <div className="detail__top">
@@ -71,6 +75,9 @@ function RouteDetail({ route }: { route: RouteOption }) {
                 {route.recommended && <span className="badge">Khuyến nghị</span>}
             </div>
             <p className={`row risk--${lv.key}`}>Mức rủi ro ngập: <b>{lv.text}</b></p>
+            {route.has_unknown && (
+                <p className="row row--warn">Thiếu dữ liệu rủi ro trên {unknownText} của tuyến.</p>
+            )}
             {route.clearance_m != null && (
                 <p className="row">Cao độ mặt đường cao nhất (+{route.clearance_m} m so với mực triều)</p>
             )}

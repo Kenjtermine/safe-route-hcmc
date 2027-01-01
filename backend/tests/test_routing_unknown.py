@@ -6,7 +6,7 @@ from app.api import routes
 from app.api.schemas import RiskSegment, RouteOption, RouteResponse
 from app.explain.engine import RISKY_PROB
 from app.main import app
-from app.routing.service import (LOW_CONF_M, R_UNKNOWN, _summarize, is_low_confidence,
+from app.routing.service import (LOW_CONF_M, R_UNKNOWN, _summarize, has_unknown_segments, is_low_confidence,
                                  recommend_unless_unknown, unknown_length_km)
 
 
@@ -103,13 +103,30 @@ def test_new_fields_default_when_absent():
 # ---------- recommended ----------
 @pytest.mark.parametrize("rec", [True, False])
 def test_recommended_unchanged_without_unknown(rec):
-    assert recommend_unless_unknown(rec, 0.0) is rec
+    assert recommend_unless_unknown(rec, False) is rec
 
 
 @pytest.mark.parametrize("rec", [True, False])
-@pytest.mark.parametrize("unknown_km", [0.01, 2.5])
-def test_not_recommended_with_unknown(rec, unknown_km):
-    assert recommend_unless_unknown(rec, unknown_km) is False
+def test_not_recommended_with_unknown(rec):
+    assert recommend_unless_unknown(rec, True) is False
+
+
+@pytest.mark.parametrize("length_m, expected", [(0, False), (1, True), (4, True), (None, True)])
+def test_has_unknown_uses_unrounded_length(length_m, expected):
+    rows = [seg(1, 400, 0.2), {**seg(2, 1, None), "length_m": length_m}]
+    assert has_unknown_segments(rows) is expected
+
+
+@pytest.mark.parametrize("length_m", [1, 4])
+def test_short_unknown_shows_zero_km_but_keeps_flag(length_m):
+    s = _summarize("safest", [seg(1, 400, 0.2), seg(2, length_m, None)])
+    assert s["unknown_km"] == 0.0
+    assert s["has_unknown"] is True
+
+
+def test_zero_risk_is_not_unknown():
+    s = _summarize("safest", [seg(1, 400, 0.0), seg(2, 4, 0.0)])
+    assert (s["has_unknown"], s["unknown_km"], s["max_risk"]) == (False, 0.0, 0.0)
 
 
 FAST = [seg(1, 400, 0.9), seg(2, 600, 0.2)]          # max_risk 0.9
@@ -145,3 +162,18 @@ def test_api_fastest_not_recommended_when_unknown(monkeypatch):
     out = _post_route(monkeypatch, [seg(1, 400, 0.3), seg(2, 600, None)], SAFE_KNOWN)
     assert out["fastest"]["unknown_km"] == 0.6
     assert (out["fastest"]["recommended"], out["safest"]["recommended"]) == (False, False)
+
+
+@pytest.mark.parametrize("length_m, recommended", [(0, True), (1, False), (4, False)])
+def test_api_short_unknown_segment(monkeypatch, length_m, recommended):
+    out = _post_route(monkeypatch, FAST, SAFE_KNOWN + [seg(7, length_m, None)])
+    assert out["safest"]["unknown_km"] == 0.0
+    assert out["safest"]["has_unknown"] is (length_m > 0)
+    assert out["safest"]["recommended"] is recommended
+
+
+def test_api_all_unknown_routes_are_not_recommended(monkeypatch):
+    rows = [seg(1, 1, None), seg(2, 3, None)]
+    out = _post_route(monkeypatch, rows, rows)
+    for kind in ("fastest", "safest"):
+        assert (out[kind]["has_unknown"], out[kind]["recommended"]) == (True, False)
